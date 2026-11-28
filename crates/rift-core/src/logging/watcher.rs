@@ -7,7 +7,7 @@ use super::logger::Logger;
 use super::record::LogRecord;
 use super::stats::Statistics;
 use crate::event::{ConnectionState, Event};
-use crate::side::Side;
+use crate::side::ConnectionId;
 use crate::traffic::TrafficRegistry;
 
 const STATS_CHECK_PERIOD: Duration = Duration::from_secs(1);
@@ -56,22 +56,33 @@ fn event_record(event: &Event) -> Option<LogRecord> {
         Event::Status {
             profile,
             side,
+            connection,
             state,
             ..
-        } => status_record(profile, *side, state),
+        } => status_record(profile, ConnectionId::new(*side, connection.clone()), state),
         Event::Dropped {
             profile,
             side,
+            connection,
             peer,
             chunks,
             ..
-        } => Some(dropped_record(profile, *side, peer.as_deref(), *chunks)),
+        } => Some(dropped_record(
+            profile,
+            ConnectionId::new(*side, connection.clone()),
+            peer.as_deref(),
+            *chunks,
+        )),
         Event::Data { .. } | Event::Workflow { .. } => None,
     }
 }
 
-fn status_record(profile: &str, side: Side, state: &ConnectionState) -> Option<LogRecord> {
-    let message = format!("{profile} {side} {state}");
+fn status_record(
+    profile: &str,
+    connection: ConnectionId,
+    state: &ConnectionState,
+) -> Option<LogRecord> {
+    let message = format!("{profile} {} {state}", connection.name);
     let record = match state {
         ConnectionState::Disabled => return None,
         ConnectionState::Listening => LogRecord::debug("side.listening", message),
@@ -88,16 +99,27 @@ fn status_record(profile: &str, side: Side, state: &ConnectionState) -> Option<L
         }
         ConnectionState::Error { .. } => LogRecord::error("side.error", message),
     };
-    Some(record.profile(profile).side(side))
+    Some(
+        record
+            .profile(profile)
+            .side(connection.side)
+            .field("connection", connection.name),
+    )
 }
 
-fn dropped_record(profile: &str, side: Side, peer: Option<&str>, chunks: u64) -> LogRecord {
+fn dropped_record(
+    profile: &str,
+    connection: ConnectionId,
+    peer: Option<&str>,
+    chunks: u64,
+) -> LogRecord {
     let record = LogRecord::warn(
         "data.dropped",
-        format!("{profile} {side} dropped {chunks} chunks"),
+        format!("{profile} {} dropped {chunks} chunks", connection.name),
     )
     .profile(profile)
-    .side(side)
+    .side(connection.side)
+    .field("connection", connection.name)
     .field("chunks", chunks);
     match peer {
         Some(peer) => record.field("peer", peer),
@@ -112,12 +134,13 @@ mod tests {
     use super::*;
     use crate::event::Origin;
     use crate::logging::{FileSinkConfig, LogLevel, LoggingConfig};
+    use crate::side::Side;
 
     #[test]
     fn status_events_map_to_named_records() {
         let connected = Event::status(
             "gps",
-            Side::A,
+            &ConnectionId::new(Side::A, "a1"),
             ConnectionState::Connected {
                 peer: "10.0.0.5:1".into(),
             },
@@ -125,25 +148,43 @@ mod tests {
         let record = event_record(&connected).unwrap();
         assert_eq!(record.event, "side.connected");
         assert_eq!(record.level, LogLevel::Info);
-        assert_eq!(record.message, "gps A connected 10.0.0.5:1");
+        assert_eq!(record.message, "gps a1 connected 10.0.0.5:1");
+        assert_eq!(record.fields["connection"], "a1");
         assert_eq!(record.fields["peer"], "10.0.0.5:1");
         let failed = Event::status(
             "gps",
-            Side::B,
+            &ConnectionId::new(Side::B, "b1"),
             ConnectionState::Error {
                 message: "boom".into(),
             },
         );
         assert_eq!(event_record(&failed).unwrap().level, LogLevel::Error);
-        let disabled = Event::status("gps", Side::B, ConnectionState::Disabled);
+        let disabled = Event::status(
+            "gps",
+            &ConnectionId::new(Side::B, "b1"),
+            ConnectionState::Disabled,
+        );
         assert!(event_record(&disabled).is_none());
     }
 
     #[test]
     fn only_drops_and_status_changes_produce_records() {
-        let received = Event::data("gps", Side::A, Side::B, Origin::Received, b"x", true);
+        let received = Event::data(
+            "gps",
+            &ConnectionId::new(Side::A, "a1"),
+            &ConnectionId::new(Side::B, "b1"),
+            Origin::Received,
+            b"x",
+            true,
+        );
         assert!(event_record(&received).is_none());
-        let dropped = event_record(&Event::dropped("gps", Side::A, None, 4)).unwrap();
+        let dropped = event_record(&Event::dropped(
+            "gps",
+            &ConnectionId::new(Side::A, "a1"),
+            None,
+            4,
+        ))
+        .unwrap();
         assert_eq!(dropped.event, "data.dropped");
         assert_eq!(dropped.fields["chunks"], 4);
     }

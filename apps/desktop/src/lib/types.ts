@@ -1,5 +1,5 @@
 export type SideName = "A" | "B";
-export type Target = "A" | "B" | "Both";
+export type Target = "A" | "B" | "Both" | (string & {});
 export type PayloadFormat = "text" | "hex" | "binary" | "file";
 export type Origin = "received" | "forwarded" | "injected";
 
@@ -158,10 +158,13 @@ export type LoggingConfig = {
   http: HttpSinkConfig;
 };
 
+export type SideConfig = Endpoint & { name?: string };
+export type SideConnections = SideConfig | SideConfig[];
+
 export type Profile = {
   name: string;
-  a: Endpoint;
-  b: Endpoint;
+  a: SideConnections;
+  b: SideConnections;
   workflows?: Workflow[];
 };
 
@@ -178,7 +181,9 @@ export type DataEvent = {
   profile: string;
   timestamp: string;
   source: SideName;
+  source_connection: string;
   target: SideName;
+  target_connection: string;
   origin: Origin;
   bytes: Uint8Array;
   length: number;
@@ -191,6 +196,7 @@ export type StatusEvent = {
   profile: string;
   timestamp: string;
   side: SideName;
+  connection: string;
   state: ConnectionState;
 };
 
@@ -199,6 +205,7 @@ export type DroppedEvent = {
   profile: string;
   timestamp: string;
   side: SideName;
+  connection: string;
   peer?: string;
   chunks: number;
 };
@@ -208,7 +215,9 @@ export type SkippedEvent = {
   profile: string;
   timestamp: string;
   source: SideName;
+  source_connection: string;
   target: SideName;
+  target_connection: string;
   origin: Origin;
   delivered: boolean;
   chunks: number;
@@ -232,8 +241,13 @@ export type WorkflowEvent = {
 
 export type RiftEvent = DataEvent | StatusEvent | DroppedEvent | SkippedEvent | WorkflowEvent;
 
-export type SideStatus = { state: ConnectionState; peers: number };
-export type BridgeStatus = { profile: string; a: SideStatus; b: SideStatus };
+export type ConnectionStatus = {
+  side: SideName;
+  connection: string;
+  state: ConnectionState;
+  peers: number;
+};
+export type BridgeStatus = { profile: string; a: ConnectionStatus[]; b: ConnectionStatus[] };
 
 export type SerialPortInfo = {
   name: string;

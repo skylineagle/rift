@@ -41,7 +41,7 @@ mod tests {
     use crate::event::{Event, Origin};
     use crate::outlet::Outlet;
     use crate::peers::PeerCounter;
-    use crate::side::Side;
+    use crate::side::{ConnectionId, Side};
     use std::sync::Arc;
     use tokio::sync::mpsc;
     use tokio_util::sync::CancellationToken;
@@ -63,7 +63,14 @@ mod tests {
         sender
             .send(WriteRequest::new(
                 bytes.clone(),
-                Event::data("test", Side::A, Side::B, Origin::Forwarded, &bytes, true),
+                Event::data(
+                    "test",
+                    &ConnectionId::new(Side::A, "a1"),
+                    &ConnectionId::new(Side::B, "b1"),
+                    Origin::Forwarded,
+                    &bytes,
+                    true,
+                ),
                 outlet.clone(),
             ))
             .await

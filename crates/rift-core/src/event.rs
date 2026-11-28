@@ -3,7 +3,7 @@ use std::fmt;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::side::Side;
+use crate::side::{ConnectionId, Side};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "kebab-case")]
@@ -57,7 +57,11 @@ pub enum Event {
         profile: String,
         timestamp: DateTime<Utc>,
         source: Side,
+        #[serde(default)]
+        source_connection: String,
         target: Side,
+        #[serde(default)]
+        target_connection: String,
         origin: Origin,
         bytes: Vec<u8>,
         delivered: bool,
@@ -68,12 +72,16 @@ pub enum Event {
         profile: String,
         timestamp: DateTime<Utc>,
         side: Side,
+        #[serde(default)]
+        connection: String,
         state: ConnectionState,
     },
     Dropped {
         profile: String,
         timestamp: DateTime<Utc>,
         side: Side,
+        #[serde(default)]
+        connection: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         peer: Option<String>,
         chunks: u64,
@@ -89,8 +97,8 @@ pub enum Event {
 impl Event {
     pub fn data(
         profile: &str,
-        source: Side,
-        target: Side,
+        source: &ConnectionId,
+        target: &ConnectionId,
         origin: Origin,
         bytes: &[u8],
         delivered: bool,
@@ -98,8 +106,10 @@ impl Event {
         Event::Data {
             profile: profile.to_string(),
             timestamp: Utc::now(),
-            source,
-            target,
+            source: source.side,
+            source_connection: source.name.clone(),
+            target: target.side,
+            target_connection: target.name.clone(),
             origin,
             bytes: bytes.to_vec(),
             delivered,
@@ -107,11 +117,17 @@ impl Event {
         }
     }
 
-    pub fn dropped(profile: &str, side: Side, peer: Option<String>, chunks: u64) -> Self {
+    pub fn dropped(
+        profile: &str,
+        connection: &ConnectionId,
+        peer: Option<String>,
+        chunks: u64,
+    ) -> Self {
         Event::Dropped {
             profile: profile.to_string(),
             timestamp: Utc::now(),
-            side,
+            side: connection.side,
+            connection: connection.name.clone(),
             peer,
             chunks,
         }
@@ -126,11 +142,12 @@ impl Event {
         }
     }
 
-    pub fn status(profile: &str, side: Side, state: ConnectionState) -> Self {
+    pub fn status(profile: &str, connection: &ConnectionId, state: ConnectionState) -> Self {
         Event::Status {
             profile: profile.to_string(),
             timestamp: Utc::now(),
-            side,
+            side: connection.side,
+            connection: connection.name.clone(),
             state,
         }
     }

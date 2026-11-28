@@ -8,12 +8,7 @@ use crate::app_state::AppState;
 use crate::{profile_lifecycle, runtime};
 
 pub fn pipe(name: String, a: &str, b: &str) -> Result<()> {
-    let profile = Profile {
-        name,
-        a: a.parse()?,
-        b: b.parse()?,
-        workflows: Vec::new(),
-    };
+    let profile = Profile::single(name, a.parse()?, b.parse()?);
     let state = AppState::new(ProfileStore::default(), "unused.toml".into())?;
     let sink = runtime::start(&state);
     sink.attach(Channel::new(|_| Ok(())));

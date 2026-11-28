@@ -56,6 +56,16 @@ impl Workflow {
         self.steps.iter().map(WorkflowStep::prepare).collect()
     }
 
+    pub(crate) fn retarget_connection(&mut self, old_name: &str, new_name: &str) {
+        for step in &mut self.steps {
+            if let WorkflowStep::Send { target, .. } = step {
+                if matches!(target, Target::Connection(name) if name == old_name) {
+                    *target = Target::Connection(new_name.to_string());
+                }
+            }
+        }
+    }
+
     fn has_pause(&self) -> bool {
         self.steps
             .iter()
@@ -71,7 +81,7 @@ impl WorkflowStep {
                 format,
                 payload,
             } => PreparedStep::Send {
-                target: *target,
+                target: target.clone(),
                 bytes: parse_payload(*format, payload)?.into(),
             },
             WorkflowStep::Wait { millis } => PreparedStep::Wait(Duration::from_millis(*millis)),

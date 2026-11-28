@@ -1,5 +1,8 @@
+@layer theme, base, xyflow, components, utilities;
+
 @import "tailwindcss";
 @import "tw-animate-css";
+@import "@xyflow/react/dist/style.css" layer(xyflow);
 
 @custom-variant dark (&:is(.dark *, [data-theme="dark"] *));
 
@@ -190,6 +193,7 @@
 .side-card {
   --side-color: var(--ab);
   border-color: var(--border);
+  isolation: isolate;
 }
 
 .side-card[data-side="B"] {
@@ -212,7 +216,6 @@
   z-index: -1;
 }
 
-.side-card { isolation: isolate; }
 .receive-border[data-receiving] { opacity: .32; }
 
 .dockview-theme-rift {
@@ -223,4 +226,38 @@
   --dv-active-sash-color: var(--accent);
   --dv-active-sash-transition-duration: 150ms;
   --dv-active-sash-transition-delay: 150ms;
+}
+
+@layer components {
+  .react-flow {
+    --xy-background-color: transparent;
+    --xy-node-background-color: var(--card);
+    --xy-node-color: var(--card-foreground);
+    --xy-node-border: 1px solid var(--border);
+    --xy-edge-stroke: var(--border);
+    --xy-edge-stroke-selected: var(--ring);
+    --xy-handle-background-color: var(--background);
+    --xy-handle-border-color: var(--border);
+    --xy-controls-button-background-color: var(--card);
+    --xy-controls-button-background-color-hover: var(--muted);
+    --xy-controls-button-color: var(--fg-2);
+    --xy-controls-button-color-hover: var(--foreground);
+    --xy-controls-button-border-color: var(--border);
+    --xy-controls-box-shadow: none;
+    --xy-attribution-background-color: transparent;
+  }
+
+  .react-flow__node {
+    cursor: default;
+  }
+
+  .react-flow__controls {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+
+  .react-flow__controls-button {
+    border-bottom-color: var(--border);
+  }
 }

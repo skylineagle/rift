@@ -11,7 +11,9 @@ const MAX_PAYLOAD_BYTES: usize = 4 << 20;
 struct SkipKey {
     profile: String,
     source: Side,
+    source_connection: String,
     target: Side,
+    target_connection: String,
     origin: Origin,
     delivered: bool,
 }
@@ -21,7 +23,9 @@ struct Skipped {
     profile: String,
     timestamp: DateTime<Utc>,
     source: Side,
+    source_connection: String,
     target: Side,
+    target_connection: String,
     origin: Origin,
     delivered: bool,
     chunks: u64,
@@ -82,7 +86,9 @@ impl EventBatch {
             profile,
             timestamp,
             source,
+            source_connection,
             target,
+            target_connection,
             origin,
             bytes,
             delivered,
@@ -96,7 +102,9 @@ impl EventBatch {
         let key = SkipKey {
             profile: profile.clone(),
             source,
+            source_connection: source_connection.clone(),
             target,
+            target_connection: target_connection.clone(),
             origin,
             delivered,
         };
@@ -104,7 +112,9 @@ impl EventBatch {
             profile,
             timestamp,
             source,
+            source_connection,
             target,
+            target_connection,
             origin,
             delivered,
             chunks: 0,
@@ -149,13 +159,15 @@ impl EventBatch {
 
 #[cfg(test)]
 mod tests {
+    use rift_core::ConnectionId;
+
     use super::*;
 
     fn data(size: usize) -> Event {
         Event::data(
             "p",
-            Side::A,
-            Side::B,
+            &ConnectionId::new(Side::A, "a1"),
+            &ConnectionId::any_on(Side::B),
             Origin::Received,
             &vec![7; size],
             true,
@@ -167,7 +179,7 @@ mod tests {
         let mut batch = EventBatch::default();
         batch.push(Event::status(
             "p",
-            Side::A,
+            &ConnectionId::new(Side::A, "a1"),
             rift_core::ConnectionState::Listening,
         ));
         for _ in 0..MAX_ROWS + 3 {

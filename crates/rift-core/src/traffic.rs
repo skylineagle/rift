@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 
 use crate::event::Origin;
-use crate::side::Side;
+use crate::side::{ConnectionId, Side};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct SideTraffic {
@@ -32,10 +32,28 @@ impl SideTraffic {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct ProfileTraffic {
     pub a: SideTraffic,
     pub b: SideTraffic,
+    pub connections: BTreeMap<String, SideTraffic>,
+}
+
+impl ProfileTraffic {
+    pub fn since(&self, earlier: &ProfileTraffic) -> ProfileTraffic {
+        ProfileTraffic {
+            a: self.a.since(earlier.a),
+            b: self.b.since(earlier.b),
+            connections: self
+                .connections
+                .iter()
+                .map(|(name, traffic)| {
+                    let before = earlier.connections.get(name).copied().unwrap_or_default();
+                    (name.clone(), traffic.since(before))
+                })
+                .collect(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -95,6 +113,7 @@ fn read(counter: &AtomicU64) -> u64 {
 pub(crate) struct ProfileCounters {
     a: SideCounters,
     b: SideCounters,
+    connections: Mutex<HashMap<String, Arc<SideCounters>>>,
 }
 
 impl ProfileCounters {
@@ -105,10 +124,47 @@ impl ProfileCounters {
         }
     }
 
+    fn connection(&self, name: &str) -> Arc<SideCounters> {
+        let mut connections = self.connections.lock().unwrap();
+        connections.entry(name.to_string()).or_default().clone()
+    }
+
+    pub fn rename_connection(&self, old_name: &str, new_name: &str) {
+        let mut connections = self.connections.lock().unwrap();
+        if let Some(counters) = connections.remove(old_name) {
+            connections.insert(new_name.to_string(), counters);
+        }
+    }
+
+    pub fn record_received(&self, connection: &ConnectionId, length: usize) {
+        self.side(connection.side).record_received(length);
+        self.connection(&connection.name).record_received(length);
+    }
+
+    pub fn record_delivered(&self, connection: &ConnectionId, origin: Origin, length: usize) {
+        self.side(connection.side).record_delivered(origin, length);
+        self.connection(&connection.name)
+            .record_delivered(origin, length);
+    }
+
+    pub fn record_undelivered(&self, connection: &ConnectionId, origin: Origin, length: usize) {
+        self.side(connection.side)
+            .record_undelivered(origin, length);
+        self.connection(&connection.name)
+            .record_undelivered(origin, length);
+    }
+
     fn snapshot(&self) -> ProfileTraffic {
         ProfileTraffic {
             a: self.a.snapshot(),
             b: self.b.snapshot(),
+            connections: self
+                .connections
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(name, counters)| (name.clone(), counters.snapshot()))
+                .collect(),
         }
     }
 }

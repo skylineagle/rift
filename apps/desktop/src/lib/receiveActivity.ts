@@ -1,4 +1,4 @@
-import type { RiftEvent, SideName } from "@/lib/types";
+import type { RiftEvent } from "@/lib/types";
 import { subscribeToEvents } from "@/stores/eventStream";
 
 const ACTIVITY_MS = 650;
@@ -6,7 +6,7 @@ const ACTIVITY_MS = 650;
 export const attachReceiveActivity = (
   element: HTMLElement,
   profileName: string,
-  side: SideName,
+  connection: string,
   subscribe: (listener: (event: RiftEvent) => void) => () => void = subscribeToEvents,
 ) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -15,7 +15,7 @@ export const attachReceiveActivity = (
     element.removeAttribute("data-receiving");
   };
   const receive = (event: RiftEvent) => {
-    if (event.type !== "data" || event.origin !== "received" || event.profile !== profileName || event.source !== side || document.hidden) return;
+    if (event.type !== "data" || event.origin !== "received" || event.profile !== profileName || event.source_connection !== connection || document.hidden) return;
     element.setAttribute("data-receiving", "true");
     clearTimeout(timer);
     timer = setTimeout(clear, ACTIVITY_MS);

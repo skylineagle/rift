@@ -159,11 +159,18 @@ mod tests {
     use super::*;
     use crate::event::{Event, Origin};
     use crate::outlet::Outlet;
-    use crate::side::Side;
+    use crate::side::{ConnectionId, Side};
 
     fn request(text: &'static str) -> WriteRequest {
         let bytes = Bytes::from_static(text.as_bytes());
-        let event = Event::data("test", Side::A, Side::B, Origin::Injected, &bytes, true);
+        let event = Event::data(
+            "test",
+            &ConnectionId::new(Side::A, "a1"),
+            &ConnectionId::new(Side::B, "b1"),
+            Origin::Injected,
+            &bytes,
+            true,
+        );
         WriteRequest::new(bytes, event, Arc::new(Outlet::detached(8)))
     }
 

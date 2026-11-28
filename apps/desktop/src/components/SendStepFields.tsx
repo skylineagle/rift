@@ -1,10 +1,9 @@
 import type { FC } from "react";
 
 import { PayloadField } from "@/components/PayloadField";
-import { SegmentedControl } from "@/components/SegmentedControl";
 import { SelectField } from "@/components/SelectField";
+import { TargetSelect } from "@/components/TargetSelect";
 import { FORMAT_OPTIONS } from "@/lib/injection";
-import { targetItems } from "@/lib/targetItems";
 import type { PayloadFormat } from "@/lib/types";
 import type { SendStep } from "@/lib/workflows";
 import { requestPreview } from "@/stores/payloadPreviewStore";
@@ -13,8 +12,6 @@ export type SendStepFieldsProps = {
   step: SendStep;
   onChange: (step: SendStep) => void;
 };
-
-const TARGET_ITEMS = targetItems("Send to");
 
 export const SendStepFields: FC<SendStepFieldsProps> = ({ step, onChange }) => {
   const changePayload = (format: PayloadFormat, payload: string) => {
@@ -25,9 +22,8 @@ export const SendStepFields: FC<SendStepFieldsProps> = ({ step, onChange }) => {
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <div className="flex items-center gap-1.5">
-        <SegmentedControl
+        <TargetSelect
           ariaLabel="Send target"
-          items={TARGET_ITEMS}
           value={step.target}
           onValueChange={(target) => onChange({ ...step, target })}
         />

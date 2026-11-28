@@ -22,8 +22,19 @@ mock.module("@/lib/tauriApi", () => ({
     if (failStart) throw new Error("start failed");
   },
   stopProfile: async () => { calls.push("stop"); },
-  setSideEnabled: async (_name: string, side: string, enabled: boolean) => {
-    calls.push(`${side}:${enabled}`);
+  addRunningConnection: async (_name: string, _side: string, config: { name?: string }) => { calls.push(`hot-add:${config.name}`); },
+  removeRunningConnection: async (_name: string, connection: string) => { calls.push(`hot-remove:${connection}`); },
+  renameConnection: async (_name: string, oldName: string, newName: string) => {
+    calls.push(`rename:${oldName}:${newName}`);
+    const stored = saved.at(-1);
+    if (!stored) throw new Error("nothing saved");
+    return {
+      ...stored,
+      a: connectionList(stored.a).map((config, index) => (config.name === oldName || (!config.name && `a${index + 1}` === oldName) ? { ...config, name: newName } : config)),
+    };
+  },
+  setConnectionEnabled: async (_name: string, connection: string, enabled: boolean) => {
+    calls.push(`${connection}:${enabled}`);
     if (enabled && failStart) throw new Error("resume failed");
   },
 }));
@@ -33,9 +44,12 @@ mock.module("@/stores/eventStream", () => ({
 }));
 mock.module("@yusufceng1z/ding-react", () => ({ toast: { error: () => undefined, info: () => undefined } }));
 
-const { profilesStore, setSideEnabled, updateEndpoint, importConfig } = await import("@/stores/profilesStore");
+const { profilesStore, setConnectionEnabled, updateEndpoint, importConfig } = await import("@/stores/profilesStore");
 const { bridgeStore, IDLE_BRIDGE } = await import("@/stores/bridgeStore");
 const { defaultEndpoint } = await import("@/lib/endpointKinds");
+const { connectionList } = await import("@/lib/connections");
+const firstConnection = (profile: Profile | undefined, side: "a" | "b") => connectionList(profile![side])[0];
+const connectionOf = { A: "a1", B: "b1" } as const;
 
 beforeEach(() => {
   calls.length = 0;
@@ -47,9 +61,9 @@ beforeEach(() => {
     loaded: true,
     selectedName: "test",
     staleNames: [],
-    editedSides: [],
-    pendingSides: [],
-    profiles: [{ name: "test", a: defaultEndpoint("tcp-server"), b: defaultEndpoint("udp-server") }],
+    editedConnections: [],
+    pendingConnections: [],
+    profiles: [{ name: "test", a: [defaultEndpoint("tcp-server")], b: [defaultEndpoint("udp-server")] }],
   }));
   bridgeStore.setState(() => ({ bridges: {} }));
 });
@@ -57,10 +71,10 @@ beforeEach(() => {
 test("playing either stopped side persists only that side before starting the backend", async () => {
   for (const side of ["A", "B"] as const) {
     bridgeStore.setState(() => ({ bridges: {} }));
-    await setSideEnabled("test", side, true);
+    await setConnectionEnabled("test", connectionOf[side], true);
     const profile = saved.at(-1);
-    expect(profile?.a.enabled).toBe(side === "A");
-    expect(profile?.b.enabled).toBe(side === "B");
+    expect(firstConnection(profile, "a").enabled).toBe(side === "A");
+    expect(firstConnection(profile, "b").enabled).toBe(side === "B");
   }
   expect(calls).toEqual(["save", "start", "save", "start"]);
 });
@@ -69,15 +83,15 @@ test("pausing one active side leaves the peer running", async () => {
   bridgeStore.setState(() => ({ bridges: { test: {
     ...IDLE_BRIDGE,
     running: true,
-    sides: {
-      A: { status: "connected", peers: ["peer"], detail: "" },
-      B: { status: "listening", peers: [], detail: "" },
+    connections: {
+      a1: { status: "connected", peers: ["peer"], detail: "" },
+      b1: { status: "listening", peers: [], detail: "" },
     },
   } } }));
-  await setSideEnabled("test", "B", false);
-  expect(calls).toEqual(["B:false", "save"]);
-  expect(saved[0].a.enabled).toBe(true);
-  expect(saved[0].b.enabled).toBe(false);
+  await setConnectionEnabled("test", "b1", false);
+  expect(calls).toEqual(["b1:false", "save"]);
+  expect(firstConnection(saved[0], "a").enabled).toBe(true);
+  expect(firstConnection(saved[0], "b").enabled).toBe(false);
   expect(bridgeStore.getState().bridges.test.running).toBe(true);
 });
 
@@ -85,46 +99,46 @@ test("pausing the last active side stops the empty bridge", async () => {
   bridgeStore.setState(() => ({ bridges: { test: {
     ...IDLE_BRIDGE,
     running: true,
-    sides: {
-      A: { status: "listening", peers: [], detail: "" },
-      B: { status: "disabled", peers: [], detail: "" },
+    connections: {
+      a1: { status: "listening", peers: [], detail: "" },
+      b1: { status: "disabled", peers: [], detail: "" },
     },
   } } }));
-  await setSideEnabled("test", "A", false);
-  expect(calls).toEqual(["A:false", "save", "stop"]);
+  await setConnectionEnabled("test", "a1", false);
+  expect(calls).toEqual(["a1:false", "save", "stop"]);
   expect(bridgeStore.getState().bridges.test.running).toBe(false);
 });
 
 test("failed startup restores stopped runtime and clears pending state", async () => {
   failStart = true;
-  await setSideEnabled("test", "A", true);
+  await setConnectionEnabled("test", "a1", true);
   expect(bridgeStore.getState().bridges.test.running).toBe(false);
-  expect(profilesStore.getState().pendingSides).toEqual([]);
+  expect(profilesStore.getState().pendingConnections).toEqual([]);
 });
 
 test("resuming a paused side saves edits then starts only that side", async () => {
   bridgeStore.setState(() => ({ bridges: { test: {
     ...IDLE_BRIDGE,
     running: true,
-    sides: {
-      A: { status: "connected", peers: ["peer"], detail: "" },
-      B: { status: "disabled", peers: [], detail: "" },
+    connections: {
+      a1: { status: "connected", peers: ["peer"], detail: "" },
+      b1: { status: "disabled", peers: [], detail: "" },
     },
   } } }));
-  await setSideEnabled("test", "B", true);
-  expect(calls).toEqual(["save", "B:true"]);
-  expect(saved[0].a.enabled).toBe(true);
-  expect(saved[0].b.enabled).toBe(true);
-  expect(bridgeStore.getState().bridges.test.sides.A.peers).toEqual(["peer"]);
+  await setConnectionEnabled("test", "b1", true);
+  expect(calls).toEqual(["save", "b1:true"]);
+  expect(firstConnection(saved[0], "a").enabled).toBe(true);
+  expect(firstConnection(saved[0], "b").enabled).toBe(true);
+  expect(bridgeStore.getState().bridges.test.connections.a1.peers).toEqual(["peer"]);
 });
 
 test("overlapping lifecycle commands are serialized per profile", async () => {
   await Promise.all([
-    setSideEnabled("test", "A", true),
-    setSideEnabled("test", "B", true),
+    setConnectionEnabled("test", "a1", true),
+    setConnectionEnabled("test", "b1", true),
   ]);
   expect(calls).toEqual(["save", "start"]);
-  expect(profilesStore.getState().pendingSides).toEqual([]);
+  expect(profilesStore.getState().pendingConnections).toEqual([]);
 });
 
 test("receive and forward events count each byte once and injection only counts successful sends", async () => {
@@ -135,22 +149,22 @@ test("receive and forward events count each byte once and injection only counts 
     for (const origin of ["received", "forwarded"] as const) {
       bridge = applyEvent(bridge, {
         type: "data", profile: "test", timestamp: new Date().toISOString(),
-        source, target, origin, bytes: Uint8Array.of(1, 2, 3), length: 3, delivered: true,
+        source, source_connection: connectionOf[source], target, target_connection: connectionOf[target], origin, bytes: Uint8Array.of(1, 2, 3), length: 3, delivered: true,
       });
     }
   }
-  expect(bridge.counters).toEqual({ A: { received: 3, sent: 3 }, B: { received: 3, sent: 3 } });
+  expect(bridge.counters).toEqual({ a1: { received: 3, sent: 3 }, b1: { received: 3, sent: 3 } });
   for (const delivered of [false, true]) {
     bridge = applyEvent(bridge, {
       type: "data", profile: "test", timestamp: new Date().toISOString(),
-      source: "A", target: "B", origin: "injected", bytes: Uint8Array.of(1, 2), length: 2, delivered,
+      source: "A", source_connection: "a1", target: "B", target_connection: "b1", origin: "injected", bytes: Uint8Array.of(1, 2), length: 2, delivered,
     });
   }
-  expect(bridge.counters).toEqual({ A: { received: 3, sent: 3 }, B: { received: 3, sent: 5 } });
+  expect(bridge.counters).toEqual({ a1: { received: 3, sent: 3 }, b1: { received: 3, sent: 5 } });
 });
 
 const settleEdits = async () => {
-  while (profilesStore.getState().pendingSides.length) {
+  while (profilesStore.getState().pendingConnections.length) {
     await new Promise((resolve) => setTimeout(resolve, 1));
   }
 };
@@ -158,74 +172,74 @@ const settleEdits = async () => {
 const runningPair = () => bridgeStore.setState(() => ({ bridges: { test: {
   ...IDLE_BRIDGE,
   running: true,
-  sides: {
-    A: { status: "listening", peers: [], detail: "" },
-    B: { status: "connected", peers: ["peer"], detail: "" },
+  connections: {
+    a1: { status: "listening", peers: [], detail: "" },
+    b1: { status: "connected", peers: ["peer"], detail: "" },
   },
 } } }));
 
 test("editing a running endpoint pauses only that side and preserves peer runtime", async () => {
   runningPair();
   bridgeStore.setState((state) => ({ bridges: { ...state.bridges, test: { ...state.bridges.test,
-    counters: { A: { received: 12, sent: 4 }, B: { received: 8, sent: 6 } },
-    sideRates: { A: { received: 2, sent: 1 }, B: { received: 3, sent: 4 } },
+    counters: { a1: { received: 12, sent: 4 }, b1: { received: 8, sent: 6 } },
+    connectionRates: { a1: { received: 2, sent: 1 }, b1: { received: 3, sent: 4 } },
   } } }));
-  const peer = bridgeStore.getState().bridges.test.sides.B;
-  updateEndpoint("test", "A", { kind: "tcp-server", enabled: true, bind: "localhost:42", max_clients: null, no_delay: true });
+  const peer = bridgeStore.getState().bridges.test.connections.b1;
+  updateEndpoint("test", "a1", { kind: "tcp-server", enabled: true, bind: "localhost:42", max_clients: null, no_delay: true });
   await settleEdits();
-  expect(calls).toEqual(["A:false", "save"]);
-  expect(bridgeStore.getState().bridges.test.counters).toEqual({ A: { received: 0, sent: 0 }, B: { received: 8, sent: 6 } });
-  expect(bridgeStore.getState().bridges.test.sideRates).toEqual({ A: { received: 0, sent: 0 }, B: { received: 3, sent: 4 } });
-  expect(bridgeStore.getState().bridges.test.sides.B).toBe(peer);
-  expect(profilesStore.getState().editedSides).toEqual(["test:A"]);
+  expect(calls).toEqual(["a1:false", "save"]);
+  expect(bridgeStore.getState().bridges.test.counters).toEqual({ a1: { received: 0, sent: 0 }, b1: { received: 8, sent: 6 } });
+  expect(bridgeStore.getState().bridges.test.connectionRates).toEqual({ a1: { received: 0, sent: 0 }, b1: { received: 3, sent: 4 } });
+  expect(bridgeStore.getState().bridges.test.connections.b1).toBe(peer);
+  expect(profilesStore.getState().editedConnections).toEqual(["test:a1"]);
 });
 
 test("paused edits mark edited, no-op changes do nothing, and Play saves latest fields", async () => {
-  const endpoint = profilesStore.getState().profiles[0].a;
-  updateEndpoint("test", "A", { ...endpoint });
-  expect(profilesStore.getState().editedSides).toEqual([]);
-  updateEndpoint("test", "A", { kind: "uart", enabled: true, port: "/dev/latest", baud_rate: 9600, data_bits: 8, parity: "none", stop_bits: 1, flow_control: "none" });
+  const endpoint = firstConnection(profilesStore.getState().profiles[0], "a");
+  updateEndpoint("test", "a1", { ...endpoint });
+  expect(profilesStore.getState().editedConnections).toEqual([]);
+  updateEndpoint("test", "a1", { kind: "uart", enabled: true, port: "/dev/latest", baud_rate: 9600, data_bits: 8, parity: "none", stop_bits: 1, flow_control: "none" });
   expect(calls).toEqual([]);
-  expect(profilesStore.getState().editedSides).toEqual(["test:A"]);
-  await setSideEnabled("test", "A", true);
-  expect(saved.at(-1)?.a).toMatchObject({ kind: "uart", port: "/dev/latest", baud_rate: 9600 });
-  expect(profilesStore.getState().editedSides).toEqual([]);
+  expect(profilesStore.getState().editedConnections).toEqual(["test:a1"]);
+  await setConnectionEnabled("test", "a1", true);
+  expect(firstConnection(saved.at(-1), "a")).toMatchObject({ kind: "uart", port: "/dev/latest", baud_rate: 9600 });
+  expect(profilesStore.getState().editedConnections).toEqual([]);
 });
 
 test("failed Play keeps the edited indication", async () => {
-  updateEndpoint("test", "A", defaultEndpoint("tcp-client"));
+  updateEndpoint("test", "a1", defaultEndpoint("tcp-client"));
   failStart = true;
-  await setSideEnabled("test", "A", true);
-  expect(profilesStore.getState().editedSides).toEqual(["test:A"]);
+  await setConnectionEnabled("test", "a1", true);
+  expect(profilesStore.getState().editedConnections).toEqual(["test:a1"]);
 });
 
 test("rapid edits during startup survive completion and pause the newly started side", async () => {
   let release: (() => void) | undefined;
   const gate = new Promise<void>((resolve) => { release = resolve; });
   startGate = gate;
-  const start = setSideEnabled("test", "A", true);
+  const start = setConnectionEnabled("test", "a1", true);
   while (!calls.includes("start")) await new Promise((resolve) => setTimeout(resolve, 1));
   const endpoint = { kind: "tcp-client", enabled: true, address: "", reconnect_delay_ms: 1000, connect_timeout_ms: 5000, no_delay: true } as const;
-  updateEndpoint("test", "A", { ...endpoint, address: "first:1" });
-  updateEndpoint("test", "A", { ...endpoint, address: "latest:2" });
+  updateEndpoint("test", "a1", { ...endpoint, address: "first:1" });
+  updateEndpoint("test", "a1", { ...endpoint, address: "latest:2" });
   release?.();
   await gate;
   await start;
   await settleEdits();
-  expect(profilesStore.getState().profiles[0].a).toMatchObject({ address: "latest:2", enabled: false });
-  expect(profilesStore.getState().editedSides).toEqual(["test:A"]);
-  expect(calls.filter((call) => call === "A:false")).toHaveLength(1);
+  expect(firstConnection(profilesStore.getState().profiles[0], "a")).toMatchObject({ address: "latest:2", enabled: false });
+  expect(profilesStore.getState().editedConnections).toEqual(["test:a1"]);
+  expect(calls.filter((call) => call === "a1:false")).toHaveLength(1);
 });
 
 test("failed resume keeps the marker and the peer connected", async () => {
   runningPair();
-  updateEndpoint("test", "A", defaultEndpoint("udp-client"));
+  updateEndpoint("test", "a1", defaultEndpoint("udp-client"));
   await settleEdits();
   failStart = true;
-  await setSideEnabled("test", "A", true);
-  expect(profilesStore.getState().editedSides).toEqual(["test:A"]);
-  expect(bridgeStore.getState().bridges.test.sides.B.peers).toEqual(["peer"]);
-  expect(bridgeStore.getState().bridges.test.sides.A.status).toBe("disabled");
+  await setConnectionEnabled("test", "a1", true);
+  expect(profilesStore.getState().editedConnections).toEqual(["test:a1"]);
+  expect(bridgeStore.getState().bridges.test.connections.b1.peers).toEqual(["peer"]);
+  expect(bridgeStore.getState().bridges.test.connections.a1.status).toBe("disabled");
 });
 
 test("every endpoint field participates in edit detection on either paused side", () => {
@@ -243,13 +257,13 @@ test("every endpoint field participates in edit detection on either paused side"
         const property = side === "A" ? "a" : "b";
         profilesStore.setState((state) => ({
           ...state,
-          editedSides: [],
-          profiles: state.profiles.map((profile) => ({ ...profile, [property]: endpoint })),
+          editedConnections: [],
+          profiles: state.profiles.map((profile) => ({ ...profile, [property]: [endpoint] })),
         }));
         const changed = typeof value === "boolean" ? !value : typeof value === "number" ? value + 1 : `${value}-edited`;
         const next = field === "kind" ? defaultEndpoint(endpoint.kind === "uart" ? "tcp-client" : "uart") : { ...endpoint, [field]: changed };
-        updateEndpoint("test", side, next);
-        expect(profilesStore.getState().editedSides).toEqual([`test:${side}`]);
+        updateEndpoint("test", connectionOf[side], next);
+        expect(profilesStore.getState().editedConnections).toEqual([`test:${connectionOf[side]}`]);
       }
     }
   }
@@ -266,4 +280,63 @@ test("import updates only after a successful batch and never starts a bridge", a
   expect(profilesStore.getState().profiles.map((profile) => profile.name)).toEqual(["test", "imported"]);
   expect(calls).toEqual(["import", "import"]);
   expect(bridgeStore.getState().bridges.imported).toBeUndefined();
+});
+
+const { addConnection, removeConnection, renameConnection } = await import("@/stores/profilesStore");
+const { sideConnections } = await import("@/lib/connections");
+
+const namesOf = (side: "A" | "B") => sideConnections(profilesStore.getState().profiles[0], side).map((connection) => connection.name);
+
+test("connections can be added, renamed and removed while the bridge is stopped", async () => {
+  await addConnection("test", "A");
+  expect(namesOf("A")).toEqual(["a1", "a2"]);
+  expect(await renameConnection("test", "a2", "backup")).toBe(true);
+  expect(namesOf("A")).toEqual(["a1", "backup"]);
+  expect(await renameConnection("test", "backup", "b1")).toBe(false);
+  expect(await removeConnection("test", "a1")).toBe(true);
+  expect(namesOf("A")).toEqual(["backup"]);
+  expect(await removeConnection("test", "backup")).toBe(false);
+  expect(saved.every((profile) => Array.isArray(profile.a) && Array.isArray(profile.b))).toBe(true);
+});
+
+test("playing one connection leaves its siblings paused", async () => {
+  await addConnection("test", "A");
+  saved.length = 0;
+  await setConnectionEnabled("test", "a2", true);
+  const profile = saved.at(-1);
+  expect(connectionList(profile!.a).map((config) => config.enabled)).toEqual([false, true]);
+  expect(firstConnection(profile, "b").enabled).toBe(false);
+});
+
+test("renaming a connection while the bridge runs keeps its runtime state under the new name", async () => {
+  await addConnection("test", "A");
+  bridgeStore.setState(() => ({ bridges: { test: {
+    ...IDLE_BRIDGE,
+    running: true,
+    connections: { a2: { status: "connected", peers: ["peer"], detail: "" } },
+    counters: { a2: { received: 5, sent: 7 } },
+    connectionRates: { a2: { received: 1, sent: 2 } },
+  } } }));
+  expect(await renameConnection("test", "a2", "modem")).toBe(true);
+  const bridge = bridgeStore.getState().bridges.test;
+  expect(Object.keys(bridge.connections)).toEqual(["modem"]);
+  expect(bridge.connections.modem.status).toBe("connected");
+  expect(bridge.counters).toEqual({ modem: { received: 5, sent: 7 } });
+  expect(bridge.connectionRates).toEqual({ modem: { received: 1, sent: 2 } });
+  expect(namesOf("A")).toEqual(["a1", "modem"]);
+});
+
+test("connections are added to and removed from a running bridge without a restart", async () => {
+  bridgeStore.setState(() => ({ bridges: { test: {
+    ...IDLE_BRIDGE,
+    running: true,
+    connections: { a1: { status: "connected", peers: [], detail: "" } },
+  } } }));
+  expect(await addConnection("test", "A")).toBe(true);
+  expect(namesOf("A")).toEqual(["a1", "a2"]);
+  expect(calls).toContain("hot-add:a2");
+  expect(await removeConnection("test", "a2")).toBe(true);
+  expect(calls).toContain("hot-remove:a2");
+  expect(namesOf("A")).toEqual(["a1"]);
+  expect(calls).not.toContain("start");
 });

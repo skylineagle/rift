@@ -8,20 +8,23 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::drops::DropTally;
-use crate::endpoint::link::{Context, Inbound, Link, WriteRequest};
+use crate::endpoint::link::{Confirmation, Context, Inbound, Link, WriteRequest};
 use crate::endpoint::{self, Endpoint};
+use crate::error::{Error, Result};
 use crate::event::{ConnectionState, Event, Origin};
 use crate::outlet::Outlet;
 use crate::peers::PeerCounter;
 use crate::profile::Profile;
-use crate::side::{Side, Target};
+use crate::side::{ConnectionId, Side, Target};
 use crate::side_config::SideConfig;
 
 const EVENT_CAPACITY: usize = 1024;
 const CHANNEL_CAPACITY: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SideStatus {
+pub struct ConnectionStatus {
+    pub side: Side,
+    pub connection: String,
     pub state: ConnectionState,
     pub peers: usize,
 }
@@ -29,8 +32,8 @@ pub struct SideStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BridgeStatus {
     pub profile: String,
-    pub a: SideStatus,
-    pub b: SideStatus,
+    pub a: Vec<ConnectionStatus>,
+    pub b: Vec<ConnectionStatus>,
 }
 
 struct OpenLink {
@@ -41,13 +44,41 @@ struct OpenLink {
 }
 
 #[derive(Clone)]
-struct SideHandle {
+struct ConnectionIdentity {
+    side: Side,
+    name: Arc<Mutex<String>>,
+}
+
+impl ConnectionIdentity {
+    fn new(id: ConnectionId) -> Self {
+        Self {
+            side: id.side,
+            name: Arc::new(Mutex::new(id.name)),
+        }
+    }
+
+    fn name(&self) -> String {
+        self.name.lock().unwrap().clone()
+    }
+
+    fn id(&self) -> ConnectionId {
+        ConnectionId::new(self.side, self.name())
+    }
+
+    fn rename(&self, name: String) {
+        *self.name.lock().unwrap() = name;
+    }
+}
+
+#[derive(Clone)]
+struct ConnectionHandle {
+    id: ConnectionIdentity,
     open: Arc<Mutex<Option<OpenLink>>>,
     state: watch::Receiver<ConnectionState>,
 }
 
-impl SideHandle {
-    fn deliver(&self, request: WriteRequest) -> Result<bool, String> {
+impl ConnectionHandle {
+    fn deliver(&self, request: WriteRequest) -> std::result::Result<bool, String> {
         let mut open = self.open.lock().unwrap();
         let Some(link) = open.as_mut() else {
             request.unavailable("paused".to_string());
@@ -75,8 +106,10 @@ impl SideHandle {
         }
     }
 
-    fn status(&self) -> SideStatus {
-        SideStatus {
+    fn status(&self) -> ConnectionStatus {
+        ConnectionStatus {
+            side: self.id.side,
+            connection: self.id.name(),
             state: self.state.borrow().clone(),
             peers: self
                 .open
@@ -97,15 +130,17 @@ struct RunningEndpoint {
     task: JoinHandle<()>,
 }
 
-struct SideControl {
+struct ConnectionControl {
     endpoint: Mutex<Endpoint>,
-    handle: SideHandle,
+    handle: ConnectionHandle,
     reads: mpsc::Sender<Inbound>,
     states: mpsc::Sender<ConnectionState>,
     running: AsyncMutex<Option<RunningEndpoint>>,
+    relay_stop: CancellationToken,
+    relay: Mutex<Option<JoinHandle<()>>>,
 }
 
-impl SideControl {
+impl ConnectionControl {
     fn open(&self, parent: &CancellationToken) -> RunningEndpoint {
         let (writes_sender, writes) = mpsc::channel(CHANNEL_CAPACITY);
         let peers = PeerCounter::default();
@@ -138,6 +173,27 @@ impl SideControl {
         }
     }
 
+    async fn switch(&self, enabled: bool, parent: &CancellationToken) {
+        if enabled {
+            self.enable(parent).await;
+        } else {
+            self.disable().await;
+        }
+    }
+
+    async fn shut_down(&self) {
+        self.handle.close();
+        if let Some(endpoint) = self.running.lock().await.take() {
+            endpoint.cancel.cancel();
+            let _ = endpoint.task.await;
+        }
+        self.relay_stop.cancel();
+        let relay = self.relay.lock().unwrap().take();
+        if let Some(relay) = relay {
+            let _ = relay.await;
+        }
+    }
+
     async fn disable(&self) {
         let mut running = self.running.lock().await;
         self.handle.close();
@@ -149,15 +205,17 @@ impl SideControl {
     }
 }
 
-fn create_side(
+struct CreatedConnection {
+    control: ConnectionControl,
+    channels: RelayChannels,
+}
+
+fn create_connection(
+    id: ConnectionId,
     config: SideConfig,
     parent: &CancellationToken,
-) -> (
-    SideControl,
-    mpsc::Receiver<Inbound>,
-    mpsc::Receiver<ConnectionState>,
-    watch::Sender<ConnectionState>,
-) {
+    stop: &CancellationToken,
+) -> CreatedConnection {
     let (reads_sender, reads) = mpsc::channel(CHANNEL_CAPACITY);
     let (states_sender, states) = mpsc::channel(CHANNEL_CAPACITY);
     let initial = if config.enabled {
@@ -166,30 +224,42 @@ fn create_side(
         ConnectionState::Disabled
     };
     let (state_sender, state) = watch::channel(initial);
-    let control = SideControl {
+    let control = ConnectionControl {
         endpoint: Mutex::new(config.endpoint),
-        handle: SideHandle {
+        handle: ConnectionHandle {
+            id: ConnectionIdentity::new(id),
             open: Arc::new(Mutex::new(None)),
             state,
         },
         reads: reads_sender,
         states: states_sender,
         running: AsyncMutex::new(None),
+        relay_stop: stop.clone(),
+        relay: Mutex::new(None),
     };
     if config.enabled {
         *control.running.try_lock().unwrap() = Some(control.open(parent));
+    } else {
+        let _ = control.states.try_send(ConnectionState::Disabled);
     }
-    (control, reads, states, state_sender)
+    CreatedConnection {
+        control,
+        channels: RelayChannels {
+            states,
+            reads,
+            state_sender,
+            stop: stop.clone(),
+        },
+    }
 }
 
 pub struct Bridge {
     profile: String,
     outlet: Arc<Outlet>,
-    a: SideControl,
-    b: SideControl,
+    connections: Mutex<Vec<Arc<ConnectionControl>>>,
+    sinks: Arc<Mutex<Vec<ConnectionHandle>>>,
     cancel: CancellationToken,
     relay_cancel: CancellationToken,
-    relays: Mutex<Vec<JoinHandle<()>>>,
 }
 
 impl Bridge {
@@ -198,53 +268,39 @@ impl Bridge {
     }
 
     pub(crate) fn start_with_outlet(profile: Profile, outlet: Outlet) -> Self {
-        let outlet = Arc::new(outlet);
-        let cancel = CancellationToken::new();
-        let relay_cancel = CancellationToken::new();
-        let a_enabled = profile.a.enabled;
-        let b_enabled = profile.b.enabled;
-        let (a, a_reads, a_states, a_state_sender) = create_side(profile.a, &cancel);
-        let (b, b_reads, b_states, b_state_sender) = create_side(profile.b, &cancel);
-        for (enabled, control) in [(a_enabled, &a), (b_enabled, &b)] {
-            if !enabled {
-                let _ = control.states.try_send(ConnectionState::Disabled);
-            }
+        let bridge = Self {
+            profile: profile.name.clone(),
+            outlet: Arc::new(outlet),
+            connections: Mutex::new(Vec::new()),
+            sinks: Arc::new(Mutex::new(Vec::new())),
+            cancel: CancellationToken::new(),
+            relay_cancel: CancellationToken::new(),
+        };
+        let configs = profile.a.iter().chain(&profile.b).cloned();
+        for (id, config) in profile.connection_ids().into_iter().zip(configs) {
+            bridge.register(id, config);
         }
-        let relays = vec![
-            tokio::spawn(relay_side(
-                profile.name.clone(),
-                Side::A,
-                RelayChannels {
-                    states: a_states,
-                    reads: a_reads,
-                    state_sender: a_state_sender,
-                    stop: relay_cancel.clone(),
-                },
-                b.handle.clone(),
-                outlet.clone(),
-            )),
-            tokio::spawn(relay_side(
-                profile.name.clone(),
-                Side::B,
-                RelayChannels {
-                    states: b_states,
-                    reads: b_reads,
-                    state_sender: b_state_sender,
-                    stop: relay_cancel.clone(),
-                },
-                a.handle.clone(),
-                outlet.clone(),
-            )),
-        ];
-        Self {
-            profile: profile.name,
-            outlet,
-            a,
-            b,
-            cancel,
-            relay_cancel,
-            relays: Mutex::new(relays),
-        }
+        bridge
+    }
+
+    fn register(&self, id: ConnectionId, config: SideConfig) {
+        let CreatedConnection { control, channels } =
+            create_connection(id, config, &self.cancel, &self.relay_cancel.child_token());
+        let control = Arc::new(control);
+        self.sinks.lock().unwrap().push(control.handle.clone());
+        let relay = tokio::spawn(relay_connection(
+            self.profile.clone(),
+            control.handle.id.clone(),
+            channels,
+            self.sinks.clone(),
+            self.outlet.clone(),
+        ));
+        *control.relay.lock().unwrap() = Some(relay);
+        self.connections.lock().unwrap().push(control);
+    }
+
+    fn controls(&self) -> Vec<Arc<ConnectionControl>> {
+        self.connections.lock().unwrap().clone()
     }
 
     pub fn name(&self) -> &str {
@@ -255,76 +311,163 @@ impl Bridge {
         self.outlet.events.subscribe()
     }
 
-    pub fn inject(&self, target: Target, bytes: impl Into<Bytes>) {
+    pub fn inject(&self, target: &Target, bytes: impl Into<Bytes>) -> Result<()> {
         let bytes: Bytes = bytes.into();
-        for side in target.sides() {
+        let targeted: Vec<Arc<ConnectionControl>> = self
+            .controls()
+            .into_iter()
+            .filter(|control| target.matches(&control.handle.id.id()))
+            .collect();
+        if targeted.is_empty() {
+            return Err(Error::ConnectionNotFound(target.to_string()));
+        }
+        for control in targeted {
+            let id = &control.handle.id.id();
             let request = WriteRequest::new(
                 bytes.clone(),
                 Event::data(
                     &self.profile,
-                    side.opposite(),
-                    side,
+                    &ConnectionId::any_on(id.side.opposite()),
+                    id,
                     Origin::Injected,
                     &bytes,
                     true,
                 ),
                 self.outlet.clone(),
             );
-            if let Err(message) = self.side(side).handle.deliver(request) {
+            if let Err(message) = control.handle.deliver(request) {
                 self.outlet.events.publish(Event::status(
                     &self.profile,
-                    side,
+                    id,
                     ConnectionState::Error { message },
                 ));
             }
         }
+        Ok(())
     }
 
     pub fn status(&self) -> BridgeStatus {
+        let controls = self.controls();
+        let side_status = |side: Side| {
+            controls
+                .iter()
+                .filter(|control| control.handle.id.side == side)
+                .map(|control| control.handle.status())
+                .collect()
+        };
         BridgeStatus {
             profile: self.profile.clone(),
-            a: self.a.handle.status(),
-            b: self.b.handle.status(),
+            a: side_status(Side::A),
+            b: side_status(Side::B),
         }
     }
 
     pub async fn set_side_enabled(&self, side: Side, enabled: bool) {
-        let control = self.side(side);
-        if enabled {
-            control.enable(&self.cancel).await;
-        } else {
-            control.disable().await;
+        for control in self
+            .controls()
+            .iter()
+            .filter(|control| control.handle.id.side == side)
+        {
+            control.switch(enabled, &self.cancel).await;
         }
     }
 
-    pub async fn configure_side(&self, side: Side, config: SideConfig) {
-        let control = self.side(side);
+    pub async fn set_connection_enabled(&self, connection: &str, enabled: bool) -> Result<()> {
+        self.connection(connection)?
+            .switch(enabled, &self.cancel)
+            .await;
+        Ok(())
+    }
+
+    pub async fn configure_connection(&self, connection: &str, config: SideConfig) -> Result<()> {
+        let control = self.connection(connection)?;
         control.disable().await;
         *control.endpoint.lock().unwrap() = config.endpoint;
         if config.enabled {
             control.enable(&self.cancel).await;
         }
+        Ok(())
+    }
+
+    pub fn add_connection(&self, side: Side, config: SideConfig) -> Result<()> {
+        let controls = self.controls();
+        let index = controls
+            .iter()
+            .filter(|control| control.handle.id.side == side)
+            .count();
+        let name = config.effective_name(side, index);
+        if controls
+            .iter()
+            .any(|control| control.handle.id.name() == name)
+        {
+            return Err(Error::InvalidProfile(format!(
+                "{} already has a connection named `{name}`",
+                self.profile
+            )));
+        }
+        self.register(ConnectionId::new(side, name), config);
+        Ok(())
+    }
+
+    pub async fn remove_connection(&self, name: &str) -> Result<()> {
+        let control = {
+            let mut connections = self.connections.lock().unwrap();
+            let position = connections
+                .iter()
+                .position(|control| control.handle.id.name() == name)
+                .ok_or_else(|| Error::ConnectionNotFound(name.to_string()))?;
+            connections.remove(position)
+        };
+        self.sinks
+            .lock()
+            .unwrap()
+            .retain(|handle| !Arc::ptr_eq(&handle.id.name, &control.handle.id.name));
+        control.shut_down().await;
+        Ok(())
+    }
+
+    pub fn rename_connection(&self, old_name: &str, new_name: &str) -> Result<()> {
+        if old_name == new_name {
+            return Ok(());
+        }
+        if self.connection(new_name).is_ok() {
+            return Err(Error::InvalidProfile(format!(
+                "{} already has a connection named `{new_name}`",
+                self.profile
+            )));
+        }
+        let control = self.connection(old_name)?;
+        control.handle.id.rename(new_name.to_string());
+        self.outlet.traffic.rename_connection(old_name, new_name);
+        let state = control.handle.state.borrow().clone();
+        self.outlet
+            .events
+            .publish(Event::status(&self.profile, &control.handle.id.id(), state));
+        Ok(())
     }
 
     pub async fn stop(&self) {
         self.cancel.cancel();
-        for control in [&self.a, &self.b] {
+        let controls = self.controls();
+        for control in &controls {
             if let Some(endpoint) = control.running.lock().await.take() {
                 let _ = endpoint.task.await;
             }
         }
         self.relay_cancel.cancel();
-        let relays = std::mem::take(&mut *self.relays.lock().unwrap());
-        for relay in relays {
-            let _ = relay.await;
+        for control in &controls {
+            let relay = control.relay.lock().unwrap().take();
+            if let Some(relay) = relay {
+                let _ = relay.await;
+            }
         }
     }
 
-    fn side(&self, side: Side) -> &SideControl {
-        match side {
-            Side::A => &self.a,
-            Side::B => &self.b,
-        }
+    fn connection(&self, name: &str) -> Result<Arc<ConnectionControl>> {
+        self.controls()
+            .into_iter()
+            .find(|control| control.handle.id.name() == name)
+            .ok_or_else(|| Error::ConnectionNotFound(name.to_string()))
     }
 }
 
@@ -342,34 +485,51 @@ struct RelayChannels {
     stop: CancellationToken,
 }
 
-async fn relay_side(
+async fn relay_connection(
     profile: String,
-    side: Side,
+    identity: ConnectionIdentity,
     mut channels: RelayChannels,
-    opposite: SideHandle,
+    sinks: Arc<Mutex<Vec<ConnectionHandle>>>,
     outlet: Arc<Outlet>,
 ) {
     loop {
         tokio::select! {
             biased;
             Some(state) = channels.states.recv() => {
+                let id = identity.id();
                 channels.state_sender.send_replace(state.clone());
-                outlet.events.publish(Event::status(&profile, side, state));
+                outlet.events.publish(Event::status(&profile, &id, state));
             }
             Some(Inbound { bytes, confirmation, retried }) = channels.reads.recv() => {
+                let id = identity.id();
                 if !retried {
-                    outlet.traffic.side(side).record_received(bytes.len());
+                    outlet.traffic.record_received(&id, bytes.len());
                     outlet.events.publish(Event::data(
-                        &profile, side, side.opposite(), Origin::Received, &bytes, true,
+                        &profile,
+                        &id,
+                        &ConnectionId::any_on(id.side.opposite()),
+                        Origin::Received,
+                        &bytes,
+                        true,
                     ));
                 }
-                let request = WriteRequest::new(
-                    bytes.clone(),
-                    Event::data(&profile, side, side.opposite(), Origin::Forwarded, &bytes, true),
-                    outlet.clone(),
-                ).confirming(confirmation);
-                if let Err(message) = opposite.deliver(request) {
-                    outlet.events.publish(Event::status(&profile, side.opposite(), ConnectionState::Error { message }));
+                let confirmation = confirmation.map(Confirmation::new);
+                let targets: Vec<ConnectionHandle> = sinks
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|handle| handle.id.side != id.side)
+                    .cloned()
+                    .collect();
+                for sink in &targets {
+                    let request = WriteRequest::new(
+                        bytes.clone(),
+                        Event::data(&profile, &id, &sink.id.id(), Origin::Forwarded, &bytes, true),
+                        outlet.clone(),
+                    ).confirming(confirmation.clone());
+                    if let Err(message) = sink.deliver(request) {
+                        outlet.events.publish(Event::status(&profile, &sink.id.id(), ConnectionState::Error { message }));
+                    }
                 }
             }
             _ = channels.stop.cancelled() => break,

@@ -14,6 +14,10 @@ pub enum Error {
     NotRunning(String),
     #[error("profile `{0}` is already running")]
     AlreadyRunning(String),
+    #[error("invalid profile: {0}")]
+    InvalidProfile(String),
+    #[error("connection `{0}` not found")]
+    ConnectionNotFound(String),
     #[error("invalid workflow: {0}")]
     InvalidWorkflow(String),
     #[error("workflow `{0}` not found")]

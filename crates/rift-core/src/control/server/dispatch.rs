@@ -44,7 +44,7 @@ fn inject(
     ensure_running(context, profile)?;
     let bytes = parse_payload(format, payload)?;
     let length = bytes.len();
-    context.rift.inject(profile, target, bytes)?;
+    context.rift.inject(profile, target.clone(), bytes)?;
     context.rift.logger().log(
         LogRecord::info(
             "control.inject",

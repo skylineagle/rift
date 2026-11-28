@@ -4,21 +4,22 @@ import type { FC } from "react";
 import { TooltipButton } from "@/components/TooltipButton";
 import type { SideName } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { setSideEnabled } from "@/stores/profilesStore";
+import { setConnectionEnabled } from "@/stores/profilesStore";
 
 export type SideToggleProps = {
   profileName: string;
   side: SideName;
+  connection: string;
   enabled: boolean;
   pending: boolean;
 };
 
-export const SideToggle: FC<SideToggleProps> = ({ profileName, side, enabled, pending }) => (
+export const SideToggle: FC<SideToggleProps> = ({ profileName, side, connection, enabled, pending }) => (
   <TooltipButton
     variant="ghost"
     size="icon"
     aria-pressed={enabled}
-    tip={enabled ? `Pause side ${side}` : `Play side ${side}`}
+    tip={enabled ? `Pause ${connection}` : `Play ${connection}`}
     disabled={pending}
     aria-busy={pending}
     className={cn(
@@ -29,7 +30,7 @@ export const SideToggle: FC<SideToggleProps> = ({ profileName, side, enabled, pe
           ? "bg-ab text-primary-fg hover:bg-[color-mix(in_srgb,var(--ab)_86%,var(--surface))] hover:text-primary-fg active:bg-[color-mix(in_srgb,var(--ab)_76%,var(--surface))] focus-visible:outline-ab"
           : "bg-ba text-primary-fg hover:bg-[color-mix(in_srgb,var(--ba)_86%,var(--surface))] hover:text-primary-fg active:bg-[color-mix(in_srgb,var(--ba)_76%,var(--surface))] focus-visible:outline-ba",
     )}
-    onClick={() => setSideEnabled(profileName, side, !enabled)}
+    onClick={() => setConnectionEnabled(profileName, connection, !enabled)}
   >
     {enabled ? <Pause /> : <Play />}
   </TooltipButton>

@@ -3,6 +3,7 @@ import type { FC } from "react";
 
 import { EmptyProfiles } from "@/components/EmptyProfiles";
 import { DockWorkspace } from "@/components/DockWorkspace";
+import { ToastCodeFormatter } from "@/components/ToastCodeFormatter";
 import { ProfileSidebar } from "@/components/ProfileSidebar";
 import { TitleBar } from "@/components/TitleBar";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -29,6 +30,7 @@ export const App: FC = () => {
         )}
       </div>
       <Toaster position="top-center" theme={theme} />
+      <ToastCodeFormatter />
     </TooltipProvider>
   );
 };

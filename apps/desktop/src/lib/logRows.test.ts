@@ -5,7 +5,7 @@ import type { DataEvent, Origin, SideName } from "@/lib/types";
 
 const eventFor = (origin: Origin, source: SideName = "A", delivered = true): DataEvent => ({
   type: "data", profile: "test", timestamp: "2026-11-16T00:00:00Z",
-  source, target: source === "A" ? "B" : "A", origin, bytes: Uint8Array.of(104, 105), length: 2, delivered,
+  source, source_connection: source === "A" ? "a1" : "b1", target: source === "A" ? "B" : "A", target_connection: source === "A" ? "b1" : "a1", origin, bytes: Uint8Array.of(104, 105), length: 2, delivered,
 });
 
 test("receive rows identify the side and are separate from direction filters", () => {
@@ -30,7 +30,7 @@ test("forward and injection rows retain direction and searchable payloads", () =
 });
 
 test("genuine transport errors remain error status rows", () => {
-  expect(rowFromEvent({ type: "status", profile: "test", timestamp: "2026-11-16T00:00:00Z", side: "B", state: { state: "error", message: "broken pipe" } })).toMatchObject({ type: "status", level: "err", side: "B" });
+  expect(rowFromEvent({ type: "status", profile: "test", timestamp: "2026-11-16T00:00:00Z", side: "B", connection: "b1", state: { state: "error", message: "broken pipe" } })).toMatchObject({ type: "status", level: "err", side: "B" });
 });
 
 test("listener unavailability explains the injection result in rows, searches and exports", () => {

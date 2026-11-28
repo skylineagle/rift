@@ -1,6 +1,6 @@
 import type { PayloadFormat, Target } from "@/lib/types";
 
-export const TARGET_LABELS: Record<Target, string> = { A: "A", B: "B", Both: "A+B" };
+export const targetLabel = (target: Target) => (target === "Both" ? "A+B" : target);
 
 export const FORMAT_LABELS: Record<PayloadFormat, string> = {
   text: "TXT",

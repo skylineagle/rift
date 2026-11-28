@@ -35,12 +35,12 @@ fn waiting(name: &str) -> Workflow {
 fn profile() -> Profile {
     Profile {
         name: "gps".into(),
-        a: format!("tcp-server://127.0.0.1:{}", free_port())
+        a: vec![format!("tcp-server://127.0.0.1:{}", free_port())
             .parse()
-            .unwrap(),
-        b: format!("tcp-server://127.0.0.1:{}", free_port())
+            .unwrap()],
+        b: vec![format!("tcp-server://127.0.0.1:{}", free_port())
             .parse()
-            .unwrap(),
+            .unwrap()],
         workflows: vec![waiting("heartbeat")],
     }
 }

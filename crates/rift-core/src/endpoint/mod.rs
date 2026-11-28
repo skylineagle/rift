@@ -40,6 +40,21 @@ pub enum Endpoint {
     Rabbitmq(RabbitMqConfig),
 }
 
+impl Endpoint {
+    pub fn bind_address(&self) -> Option<&str> {
+        match self {
+            Endpoint::TcpServer(config) => Some(&config.bind),
+            Endpoint::UdpServer(config) => Some(&config.bind),
+            Endpoint::WebsocketServer(config) => Some(&config.bind),
+            Endpoint::UdpClient(config) => config.bind.as_deref(),
+            Endpoint::TcpClient(_)
+            | Endpoint::Uart(_)
+            | Endpoint::WebsocketClient(_)
+            | Endpoint::Rabbitmq(_) => None,
+        }
+    }
+}
+
 pub(crate) async fn run(endpoint: Endpoint, link: Link) {
     match endpoint {
         Endpoint::TcpClient(config) => tcp_client::run(config, link).await,

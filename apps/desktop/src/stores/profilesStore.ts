@@ -5,8 +5,30 @@ import { defaultEndpoint, switchEndpointKind } from "@/lib/endpointKinds";
 import { errorMessage } from "@/lib/format";
 import { statusRow } from "@/lib/logRows";
 import * as api from "@/lib/tauriApi";
-import type { Endpoint, EndpointKind, Profile, SideName, Workflow } from "@/lib/types";
-import { markRunning, markStopped, pauseSide, resumeSide, bridgeStore } from "@/stores/bridgeStore";
+import {
+  addedConnection,
+  connectionNameError,
+  findConnection,
+  profileConnections,
+  removedConnection,
+  replaceConnection,
+  sideConnections,
+  withEndpoint,
+} from "@/lib/connections";
+import type { ConnectionRuntime } from "@/lib/sideStatus";
+import type { Endpoint, EndpointKind, Profile, SideConfig, SideName, Workflow } from "@/lib/types";
+import {
+  bridgeStore,
+  markRunning,
+  markStopped,
+  pauseConnection,
+  removeConnectionRuntime,
+  renameConnectionRuntime,
+  resumeConnection,
+  selectConnection,
+} from "@/stores/bridgeStore";
+import { moveCamera, removeCamera } from "@/stores/cameraStore";
+import { moveConnectionModes, removeConnectionModes } from "@/stores/connectionModeStore";
 import { appendLocalRow } from "@/stores/logStore";
 
 type ProfilesState = {
@@ -14,8 +36,8 @@ type ProfilesState = {
   profiles: Profile[];
   selectedName: string | null;
   staleNames: string[];
-  pendingSides: string[];
-  editedSides: string[];
+  pendingConnections: string[];
+  editedConnections: string[];
 };
 
 export const profilesStore = createStore<ProfilesState>({
@@ -23,8 +45,8 @@ export const profilesStore = createStore<ProfilesState>({
   profiles: [],
   selectedName: null,
   staleNames: [],
-  pendingSides: [],
-  editedSides: [],
+  pendingConnections: [],
+  editedConnections: [],
 });
 
 const SAVE_DELAY_MS = 400;
@@ -123,128 +145,237 @@ export const importConfig = async (content: string, filename: string) => {
 export const selectProfile = (name: string) =>
   profilesStore.setState((state) => ({ ...state, selectedName: name }));
 
-const sideEnabled = (name: string, side: SideName) => {
+const connectionEnabled = (name: string, connection: string) => {
   const bridge = bridgeStore.getState().bridges[name];
-  return !!bridge?.running && !["disabled", "idle"].includes(bridge.sides[side].status);
+  return !!bridge?.running && !["disabled", "idle"].includes(selectConnection(bridge, connection).status);
 };
 
-const runSideAction = (name: string, side: SideName, enabled: boolean) => {
-  const key = `${name}:${side}`;
-  const previous = actions.get(name) ?? Promise.resolve();
+const withEnabledFlags = (profile: Profile, enabledByName: Record<string, boolean>): Profile =>
+  profileConnections(profile).reduce(
+    (current, connection) =>
+      replaceConnection(current, connection, { ...connection.config, enabled: enabledByName[connection.name] ?? false }),
+    profile,
+  );
+
+const markConnectionStarting = (name: string, connection: string, enabled: boolean) =>
+  bridgeStore.setState((state) => {
+    const bridge = state.bridges[name];
+    if (!bridge) return state;
+    const current = selectConnection(bridge, connection);
+    const next: ConnectionRuntime = enabled
+      ? current.status === "idle" || current.status === "disabled"
+        ? { status: "connecting", peers: [], detail: "" }
+        : current
+      : { status: "disabled", peers: [], detail: "" };
+    return { bridges: { ...state.bridges, [name]: { ...bridge, connections: { ...bridge.connections, [connection]: next } } } };
+  });
+
+const trackPending = (key: string) => {
   pendingCounts.set(key, (pendingCounts.get(key) ?? 0) + 1);
   profilesStore.setState((state) => ({
     ...state,
-    pendingSides: state.pendingSides.includes(key) ? state.pendingSides : [...state.pendingSides, key],
+    pendingConnections: state.pendingConnections.includes(key) ? state.pendingConnections : [...state.pendingConnections, key],
   }));
+};
+
+const releasePending = (key: string) => {
+  const count = (pendingCounts.get(key) ?? 1) - 1;
+  if (count > 0) return pendingCounts.set(key, count);
+  pendingCounts.delete(key);
+  profilesStore.setState((state) => ({
+    ...state,
+    pendingConnections: state.pendingConnections.filter((candidate) => candidate !== key),
+  }));
+};
+
+const clearEdited = (key: string) =>
+  profilesStore.setState((state) => ({
+    ...state,
+    editedConnections: state.editedConnections.filter((candidate) => candidate !== key),
+  }));
+
+const runConnectionAction = (name: string, connection: string, enabled: boolean) => {
+  const key = `${name}:${connection}`;
+  const previous = actions.get(name) ?? Promise.resolve();
+  trackPending(key);
   const action = previous.catch(() => undefined).then(async () => {
     const profile = findProfile(name);
     if (!profile) return;
     const revision = revisions.get(key);
-    const opposite = side === "A" ? "B" : "A";
-    const oppositeEnabled = sideEnabled(name, opposite);
+    const enabledByName = Object.fromEntries(
+      profileConnections(profile).map((candidate) => [
+        candidate.name,
+        candidate.name === connection ? enabled : connectionEnabled(name, candidate.name),
+      ]),
+    );
+    const anyEnabled = Object.values(enabledByName).some(Boolean);
     const wasRunning = isRunning(name);
-    const next = {
-      ...profile,
-      a: { ...profile.a, enabled: side === "A" ? enabled : oppositeEnabled },
-      b: { ...profile.b, enabled: side === "B" ? enabled : oppositeEnabled },
-    };
+    const next = withEnabledFlags(profile, enabledByName);
     try {
       if (!enabled && wasRunning) {
-        await api.setSideEnabled(name, side, false);
-        pauseSide(name, side);
+        await api.setConnectionEnabled(name, connection, false);
+        pauseConnection(name, connection);
       }
       await persistNow(next);
       if (enabled) {
-        resumeSide(name, side);
+        resumeConnection(name, connection);
         if (!wasRunning) {
           markRunning(name);
           await api.startProfile(name);
         } else {
-          await api.setSideEnabled(name, side, true);
+          await api.setConnectionEnabled(name, connection, true);
         }
       }
-      bridgeStore.setState((state) => {
-        const bridge = state.bridges[name];
-        if (!bridge) return state;
-        return { bridges: { ...state.bridges, [name]: {
-          ...bridge,
-          sides: { ...bridge.sides, [side]: enabled
-            ? bridge.sides[side].status === "idle" || bridge.sides[side].status === "disabled"
-              ? { status: "connecting", peers: [], detail: "" }
-              : bridge.sides[side]
-            : { status: "disabled", peers: [], detail: "" } },
-        } } };
-      });
+      markConnectionStarting(name, connection, enabled);
       const latest = findProfile(name);
-      if (latest) replaceProfile(name, {
-        ...latest,
-        a: { ...latest.a, enabled: next.a.enabled },
-        b: { ...latest.b, enabled: next.b.enabled },
-      });
-      if (enabled && revisions.get(key) === revision && !editPauses.has(key)) {
-        profilesStore.setState((state) => ({
-          ...state,
-          editedSides: state.editedSides.filter((candidate) => candidate !== key),
-        }));
-      }
-      if (!enabled && !oppositeEnabled && wasRunning) {
+      if (latest) replaceProfile(name, withEnabledFlags(latest, enabledByName));
+      if (enabled && revisions.get(key) === revision && !editPauses.has(key)) clearEdited(key);
+      if (!enabled && !anyEnabled && wasRunning) {
         await api.stopProfile(name);
         markStopped(name);
       }
     } catch (error) {
       if (!wasRunning) markStopped(name);
-      else if (enabled) pauseSide(name, side);
+      else if (enabled) pauseConnection(name, connection);
       reportError(error);
     }
   });
   actions.set(name, action);
   void action.finally(() => {
     if (actions.get(name) === action) actions.delete(name);
-    const count = (pendingCounts.get(key) ?? 1) - 1;
-    if (count > 0) pendingCounts.set(key, count);
-    else {
-      pendingCounts.delete(key);
-      profilesStore.setState((state) => ({
-        ...state,
-        pendingSides: state.pendingSides.filter((candidate) => candidate !== key),
-      }));
-    }
+    releasePending(key);
   });
   return action;
 };
 
-export const updateEndpoint = (name: string, side: SideName, endpoint: Endpoint) => {
-  const profile = findProfile(name);
-  if (!profile) return;
-  const current = side === "A" ? profile.a : profile.b;
+const sameConfig = (current: SideConfig, next: SideConfig) => {
   const currentFields = Object.entries(current);
-  const nextFields = Object.entries(endpoint);
-  if (currentFields.length === nextFields.length && currentFields.every(([key, value]) => nextFields.some(([nextKey, nextValue]) => key === nextKey && value === nextValue))) return;
-  const key = `${name}:${side}`;
+  const nextFields = Object.entries(next);
+  return (
+    currentFields.length === nextFields.length &&
+    currentFields.every(([key, value]) => nextFields.some(([nextKey, nextValue]) => key === nextKey && value === nextValue))
+  );
+};
+
+export const updateConnection = (name: string, connectionName: string, config: SideConfig) => {
+  const profile = findProfile(name);
+  const connection = profile && findConnection(profile, connectionName);
+  if (!profile || !connection || sameConfig(connection.config, config)) return;
+  const key = `${name}:${connectionName}`;
   revisions.set(key, (revisions.get(key) ?? 0) + 1);
-  replaceProfile(name, { ...profile, [side === "A" ? "a" : "b"]: endpoint });
+  replaceProfile(name, replaceConnection(profile, connection, config));
   profilesStore.setState((state) => ({
     ...state,
-    editedSides: state.editedSides.includes(key) ? state.editedSides : [...state.editedSides, key],
+    editedConnections: state.editedConnections.includes(key) ? state.editedConnections : [...state.editedConnections, key],
   }));
   persistSoon(name);
-  if ((sideEnabled(name, side) || actions.has(name)) && !editPauses.has(key)) {
-    const pause = runSideAction(name, side, false);
+  if ((connectionEnabled(name, connectionName) || actions.has(name)) && !editPauses.has(key)) {
+    const pause = runConnectionAction(name, connectionName, false);
     editPauses.set(key, pause);
     void pause.finally(() => editPauses.delete(key));
   }
 };
 
-export const setSideEnabled = async (name: string, side: SideName, enabled: boolean) => {
-  if (profilesStore.getState().pendingSides.some((key) => key.startsWith(`${name}:`))) return;
-  await runSideAction(name, side, enabled);
+export const updateEndpoint = (name: string, connectionName: string, endpoint: Endpoint) => {
+  const profile = findProfile(name);
+  const connection = profile && findConnection(profile, connectionName);
+  if (connection) updateConnection(name, connectionName, withEndpoint(connection.config, endpoint));
 };
 
-export const changeEndpointKind = (name: string, side: SideName, kind: EndpointKind) => {
+export const setConnectionEnabled = async (name: string, connection: string, enabled: boolean) => {
+  if (profilesStore.getState().pendingConnections.some((key) => key.startsWith(`${name}:`))) return;
+  await runConnectionAction(name, connection, enabled);
+};
+
+export const changeEndpointKind = (name: string, connectionName: string, kind: EndpointKind) => {
   const profile = findProfile(name);
-  if (!profile) return;
-  const current = side === "A" ? profile.a : profile.b;
-  updateEndpoint(name, side, switchEndpointKind(current, kind));
+  const connection = profile && findConnection(profile, connectionName);
+  if (connection) updateEndpoint(name, connectionName, switchEndpointKind(connection.config, kind));
+};
+
+const persistProfileChange = async (name: string, next: Profile) => {
+  const profile = findProfile(name);
+  if (!profile) return false;
+  replaceProfile(name, next);
+  try {
+    await persistNow(next);
+    return true;
+  } catch (error) {
+    replaceProfile(name, profile);
+    reportError(error);
+    return false;
+  }
+};
+
+export const addConnection = async (name: string, side: SideName) => {
+  const profile = findProfile(name);
+  if (!profile) return false;
+  const endpoint = { ...defaultEndpoint("tcp-client"), enabled: false };
+  const next = addedConnection(profile, side, endpoint);
+  const added = sideConnections(next, side).at(-1);
+  const running = isRunning(name);
+  if (running && added) {
+    try {
+      await api.addRunningConnection(name, side, added.config);
+    } catch (error) {
+      reportError(error);
+      return false;
+    }
+  }
+  const persisted = await persistProfileChange(name, next);
+  if (!persisted && running && added) {
+    await api.removeRunningConnection(name, added.name).catch(() => undefined);
+  }
+  return persisted;
+};
+
+export const removeConnection = async (name: string, connectionName: string) => {
+  const profile = findProfile(name);
+  const connection = profile && findConnection(profile, connectionName);
+  if (!profile || !connection) return false;
+  if (sideConnections(profile, connection.side).length === 1) {
+    toast.info(`Side ${connection.side} needs at least one connection`);
+    return false;
+  }
+  if (isRunning(name)) {
+    try {
+      await api.removeRunningConnection(name, connectionName);
+    } catch (error) {
+      reportError(error);
+      return false;
+    }
+    removeConnectionRuntime(name, connectionName);
+  }
+  clearEdited(`${name}:${connectionName}`);
+  return persistProfileChange(name, removedConnection(profile, connection));
+};
+
+export const renameConnection = async (name: string, connectionName: string, nextName: string) => {
+  const profile = findProfile(name);
+  const connection = profile && findConnection(profile, connectionName);
+  const trimmed = nextName.trim();
+  if (!profile || !connection || trimmed === connectionName) return false;
+  const problem = connectionNameError(profile, connection, trimmed);
+  if (problem) {
+    toast.error(problem);
+    return false;
+  }
+  try {
+    if (pendingSaves.has(name)) await persistNow(profile);
+    const renamed = await api.renameConnection(name, connectionName, trimmed);
+    renameConnectionRuntime(name, connectionName, trimmed);
+    replaceProfile(name, renamed);
+    profilesStore.setState((state) => ({
+      ...state,
+      editedConnections: state.editedConnections.map((key) =>
+        key === `${name}:${connectionName}` ? `${name}:${trimmed}` : key,
+      ),
+    }));
+    return true;
+  } catch (error) {
+    reportError(error);
+    return false;
+  }
 };
 
 export const saveWorkflows = async (name: string, workflows: Workflow[]) => {
@@ -277,6 +408,8 @@ export const renameProfile = async (name: string, nextName: string) => {
   pendingSaves.delete(name);
   try {
     await persistNow({ ...profile, name: trimmed }, name);
+    moveCamera(name, trimmed);
+    moveConnectionModes(name, trimmed);
     profilesStore.setState((state) => ({
       ...state,
       profiles: state.profiles.map((candidate) =>
@@ -291,12 +424,18 @@ export const renameProfile = async (name: string, nextName: string) => {
   }
 };
 
+const forgetViewState = (profileName: string) => {
+  removeCamera(profileName);
+  removeConnectionModes(profileName);
+};
+
 export const createProfile = async () => {
   const profile: Profile = {
     name: uniqueName("Untitled bridge"),
-    a: defaultEndpoint("tcp-server"),
-    b: defaultEndpoint("uart"),
+    a: [defaultEndpoint("tcp-server")],
+    b: [defaultEndpoint("uart")],
   };
+  forgetViewState(profile.name);
   try {
     await persistNow(profile);
     profilesStore.setState((state) => ({
@@ -313,6 +452,7 @@ export const duplicateProfile = async (name: string) => {
   const profile = findProfile(name);
   if (!profile) return;
   const copy: Profile = { ...structuredClone(profile), name: uniqueName(`${name} copy`) };
+  forgetViewState(copy.name);
   try {
     await persistNow(copy);
     profilesStore.setState((state) => {
@@ -349,6 +489,8 @@ export const deleteProfile = async (name: string) => {
     await api.deleteProfile(name);
     markStopped(name);
     clearStale(name);
+    removeCamera(name);
+    removeConnectionModes(name);
     profilesStore.setState((state) => {
       const remaining = state.profiles.filter((candidate) => candidate.name !== name);
       return {

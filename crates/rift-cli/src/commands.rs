@@ -1,5 +1,5 @@
 use anyhow::{bail, Result};
-use rift_core::{list_serial_ports, LoggingConfig, Profile, ProfileStore};
+use rift_core::{list_serial_ports, LoggingConfig, Profile, ProfileStore, Side};
 
 use crate::arguments::{
     ConfigArguments, OutputArguments, PipeArguments, ProfileAction, RunArguments,
@@ -18,12 +18,7 @@ pub async fn run(arguments: RunArguments) -> Result<()> {
 }
 
 pub async fn pipe(arguments: PipeArguments) -> Result<()> {
-    let profile = Profile {
-        name: arguments.name,
-        a: arguments.a.parse()?,
-        b: arguments.b.parse()?,
-        workflows: Vec::new(),
-    };
+    let profile = Profile::single(arguments.name, arguments.a.parse()?, arguments.b.parse()?);
     let config_path = resolve(&arguments.config).ok();
     let logging = optional_logging_config(config_path.as_deref())?;
     serve(vec![profile], logging, arguments.output).await
@@ -36,12 +31,7 @@ pub fn profile(action: ProfileAction) -> Result<()> {
             let path = resolve(&config)?;
             let mut store = ProfileStore::load_or_default(&path)?;
             let logging = logging_config(&store)?;
-            store.add(Profile {
-                name: name.clone(),
-                a: a.parse()?,
-                b: b.parse()?,
-                workflows: Vec::new(),
-            })?;
+            store.add(Profile::single(name.clone(), a.parse()?, b.parse()?))?;
             store.save(&path)?;
             log_profile_change(logging, "profile.added", "added", &name);
             Ok(())
@@ -73,7 +63,12 @@ pub fn ports() -> Result<()> {
 fn list_profiles(config: &ConfigArguments) -> Result<()> {
     let store = ProfileStore::load_or_default(&resolve(config)?)?;
     for profile in store.list() {
-        println!("{}  {}  {}", profile.name, profile.a, profile.b);
+        println!("{}", profile.name);
+        for side in [Side::A, Side::B] {
+            for (index, config) in profile.connections(side).iter().enumerate() {
+                println!("  {side}  {}  {config}", config.effective_name(side, index));
+            }
+        }
     }
     Ok(())
 }

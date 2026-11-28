@@ -20,7 +20,7 @@ const timer = spyOn(globalThis, "setTimeout").mockImplementation(((callback: () 
   return 1;
 }) as typeof setTimeout);
 const cancel = spyOn(globalThis, "clearTimeout").mockImplementation(() => { scheduled = undefined; });
-const { bridgeStore, markRunning, markStopped, pauseSide } = await import("@/stores/bridgeStore");
+const { bridgeStore, markRunning, markStopped, pauseConnection } = await import("@/stores/bridgeStore");
 afterAll(() => {
   markStopped("test");
   clock.mockRestore();
@@ -38,6 +38,7 @@ const advance = (target: number) => {
 };
 const data = (source: "A" | "B", origin: "received" | "forwarded", size: number): DataEvent => ({
   type: "data", profile: "test", timestamp: "", source,
+  source_connection: source === "A" ? "a1" : "b1", target_connection: source === "A" ? "b1" : "a1",
   target: source === "A" ? "B" : "A", origin, bytes: new Uint8Array(size).fill(1), length: size, delivered: true,
 });
 test("rates expire independently without further events and counters count each event once", () => {
@@ -56,7 +57,7 @@ test("rates expire independently without further events and counters count each 
   advance(7000);
   expect(bridgeStore.getState().bridges.test.rates).toEqual({ ab: 0, ba: 0 });
   expect(bridgeStore.getState().bridges.test.counters).toEqual({
-    A: { received: 10, sent: 20 }, B: { received: 20, sent: 10 },
+    a1: { received: 10, sent: 20 }, b1: { received: 20, sent: 10 },
   });
   expect(scheduled).toBeUndefined();
 });
@@ -77,15 +78,15 @@ test("side rates count receives separately from successful sends and reset only 
   ]);
   advance(now + 250);
   let bridge = bridgeStore.getState().bridges.test;
-  expect(bridge.counters).toEqual({ A: { received: 11, sent: 3 }, B: { received: 7, sent: 5 } });
-  expect(bridge.sideRates).toEqual({ A: { received: 11, sent: 3 }, B: { received: 7, sent: 5 } });
-  pauseSide("test", "A");
+  expect(bridge.counters).toEqual({ a1: { received: 11, sent: 3 }, b1: { received: 7, sent: 5 } });
+  expect(bridge.connectionRates).toEqual({ a1: { received: 11, sent: 3 }, b1: { received: 7, sent: 5 } });
+  pauseConnection("test", "a1");
   receive([data("A", "received", 50), data("B", "received", 2)]);
   bridge = bridgeStore.getState().bridges.test;
-  expect(bridge.counters).toEqual({ A: { received: 0, sent: 0 }, B: { received: 9, sent: 5 } });
-  expect(bridge.sideRates.A).toEqual({ received: 0, sent: 0 });
+  expect(bridge.counters).toEqual({ a1: { received: 0, sent: 0 }, b1: { received: 9, sent: 5 } });
+  expect(bridge.connectionRates.a1).toEqual({ received: 0, sent: 0 });
   advance(now + 5000);
   bridge = bridgeStore.getState().bridges.test;
-  expect(bridge.sideRates).toEqual({ A: { received: 0, sent: 0 }, B: { received: 0, sent: 0 } });
-  expect(bridge.counters.B).toEqual({ received: 9, sent: 5 });
+  expect(bridge.connectionRates).toEqual({ a1: { received: 0, sent: 0 }, b1: { received: 0, sent: 0 } });
+  expect(bridge.counters.b1).toEqual({ received: 9, sent: 5 });
 });

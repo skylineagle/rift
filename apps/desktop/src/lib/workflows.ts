@@ -1,4 +1,4 @@
-import { TARGET_LABELS } from "@/lib/injection";
+import { targetLabel } from "@/lib/injection";
 import type { WorkflowProgress } from "@/lib/workflowRuns";
 import type { PayloadFormat, Target, Workflow, WorkflowStep } from "@/lib/types";
 
@@ -108,7 +108,7 @@ export const workflowFromInjection = (
 export const quickRepeatWorkflow = (repeat: QuickRepeat, names: string[]): Workflow =>
   withRepeat(
     {
-      name: uniqueWorkflowName(`Repeat ${TARGET_LABELS[repeat.target]}`, names),
+      name: uniqueWorkflowName(`Repeat ${targetLabel(repeat.target)}`, names),
       autostart: false,
       steps: [
         {
@@ -192,7 +192,7 @@ export const workflowSummary = ({ steps, repeat }: Workflow) => {
   const [first, second] = steps;
   if (steps.length === 2 && first.action === "send" && second.action === "wait") {
     return [
-      `Send ${TARGET_LABELS[first.target]}`,
+      `Send ${targetLabel(first.target)}`,
       first.format,
       `every ${formatDuration(second.millis)}`,
       repeatSummary(repeat),

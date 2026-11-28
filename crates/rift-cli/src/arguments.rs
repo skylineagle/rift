@@ -84,7 +84,7 @@ pub struct PipeArguments {
 #[derive(Args)]
 pub struct InjectArguments {
     pub profile: String,
-    #[arg(value_name = "a|b|both")]
+    #[arg(value_name = "a|b|both|connection")]
     pub target: Target,
     #[arg(value_name = "text|hex|bin|file")]
     pub format: PayloadFormat,

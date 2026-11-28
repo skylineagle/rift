@@ -1,18 +1,17 @@
 import { useCallback, type FC } from "react";
 
 import { attachReceiveActivity } from "@/lib/receiveActivity";
-import type { SideName } from "@/lib/types";
 
 export type ReceiveBorderProps = {
   profileName: string;
-  side: SideName;
+  connection: string;
 };
 
-export const ReceiveBorder: FC<ReceiveBorderProps> = ({ profileName, side }) => {
+export const ReceiveBorder: FC<ReceiveBorderProps> = ({ profileName, connection }) => {
   const attach = useCallback(
     (element: HTMLDivElement | null) =>
-      element ? attachReceiveActivity(element, profileName, side) : undefined,
-    [profileName, side],
+      element ? attachReceiveActivity(element, profileName, connection) : undefined,
+    [profileName, connection],
   );
 
   return <div ref={attach} aria-hidden="true" className="receive-border" />;

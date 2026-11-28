@@ -3,12 +3,12 @@ import { useState, type FC } from "react";
 
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { kindFor, protocolHasRoles, protocolOf, roleOf, type Protocol, type Role } from "@/lib/endpointKinds";
-import type { EndpointKind, SideName } from "@/lib/types";
+import type { EndpointKind } from "@/lib/types";
 import { changeEndpointKind } from "@/stores/profilesStore";
 
 export type EndpointSelectorProps = {
   profileName: string;
-  side: SideName;
+  connection: string;
   kind: EndpointKind;
 };
 
@@ -41,31 +41,31 @@ const ROLE_ITEMS = [
   },
 ];
 
-export const EndpointSelector: FC<EndpointSelectorProps> = ({ profileName, side, kind }) => {
+export const EndpointSelector: FC<EndpointSelectorProps> = ({ profileName, connection, kind }) => {
   const [rememberedRole, setRememberedRole] = useState<Role>("client");
   const protocol = protocolOf(kind);
   const role = roleOf(kind) ?? rememberedRole;
   const selectProtocol = (next: Protocol) => {
     setRememberedRole(role);
-    changeEndpointKind(profileName, side, kindFor(next, role));
+    changeEndpointKind(profileName, connection, kindFor(next, role));
   };
 
   return (
     <div className="flex flex-wrap items-center gap-2">
       <SegmentedControl<Protocol>
-        ariaLabel={`Side ${side} protocol`}
+        ariaLabel={`${connection} protocol`}
         value={protocol}
         items={PROTOCOL_ITEMS}
         onValueChange={selectProtocol}
       />
       {protocolHasRoles(protocol) && (
         <SegmentedControl<Role>
-          ariaLabel={`Side ${side} role`}
+          ariaLabel={`${connection} role`}
           value={role}
           items={ROLE_ITEMS}
           onValueChange={(next) => {
             setRememberedRole(next);
-            changeEndpointKind(profileName, side, kindFor(protocol, next));
+            changeEndpointKind(profileName, connection, kindFor(protocol, next));
           }}
         />
       )}

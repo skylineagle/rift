@@ -1,11 +1,11 @@
 use super::level::LogLevel;
 use super::logger::Logger;
 use super::record::LogRecord;
-use crate::side::Side;
+use crate::side::ConnectionId;
 
 pub(crate) struct Injection<'a> {
     pub profile: &'a str,
-    pub target: Side,
+    pub target: &'a ConnectionId,
     pub bytes: usize,
     pub delivered: bool,
     pub undelivered_reason: Option<&'a str>,
@@ -34,11 +34,12 @@ fn injected_record(injection: Injection<'_>) -> LogRecord {
     };
     let record = LogRecord::debug(
         "data.injected",
-        format!("{profile} {target} {outcome} {bytes} bytes"),
+        format!("{profile} {} {outcome} {bytes} bytes", target.name),
     )
     .profile(profile)
-    .side(target)
-    .field("target", target)
+    .side(target.side)
+    .field("connection", &target.name)
+    .field("target", target.side)
     .field("bytes", bytes)
     .field("delivered", delivered);
     match undelivered_reason {
@@ -50,12 +51,13 @@ fn injected_record(injection: Injection<'_>) -> LogRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::side::Side;
 
     #[test]
     fn describes_an_undelivered_injection() {
         let record = injected_record(Injection {
             profile: "gps",
-            target: Side::B,
+            target: &ConnectionId::new(Side::B, "b1"),
             bytes: 2,
             delivered: false,
             undelivered_reason: Some("paused"),
