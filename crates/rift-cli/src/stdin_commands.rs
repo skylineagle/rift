@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
-use rift_core::Rift;
+use rift_core::{Rift, Side, Target};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 use crate::inject_command::{parse, CommandAction};
@@ -26,10 +26,21 @@ async fn execute(rift: &Rift, line: &str) -> Result<()> {
     };
     match command.action {
         CommandAction::Inject(inject) => rift.inject(&profile, inject.target, inject.bytes)?,
-        CommandAction::SwitchSide(switch) => {
-            rift.set_side_enabled(&profile, switch.side, switch.enabled)
-                .await?
-        }
+        CommandAction::SwitchSide(switch) => match switch.target {
+            Target::A => {
+                rift.set_side_enabled(&profile, Side::A, switch.enabled)
+                    .await?
+            }
+            Target::B => {
+                rift.set_side_enabled(&profile, Side::B, switch.enabled)
+                    .await?
+            }
+            Target::Connection(name) => {
+                rift.set_connection_enabled(&profile, &name, switch.enabled)
+                    .await?
+            }
+            Target::Both => return Err(anyhow!("on/off needs a single side or connection")),
+        },
     }
     Ok(())
 }

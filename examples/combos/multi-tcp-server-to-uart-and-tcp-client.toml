@@ -1,0 +1,26 @@
+# Several connections per side: a frame read on any enabled connection of one side is written to
+# every enabled connection of the other side. Connections on the same side never talk to each other.
+# Here both TCP servers (A) feed the UART and the TCP client (B), and both B connections answer back to both servers.
+[[profile]]
+name = "fan-out"
+
+[[profile.a]]
+name = "dashboard"
+kind = "tcp-server"
+bind = "0.0.0.0:9000"
+
+[[profile.a]]
+name = "logger"
+kind = "tcp-server"
+bind = "0.0.0.0:9001"
+
+[[profile.b]]
+name = "modem"
+kind = "uart"
+port = "/dev/ttyUSB0"
+baud_rate = 115200
+
+[[profile.b]]
+name = "cloud"
+kind = "tcp-client"
+address = "example.com:7000"

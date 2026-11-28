@@ -7,12 +7,13 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
+use crate::bridge::{BridgeStatus, ConnectionStatus};
 use crate::error::{Error, Result};
 use crate::event::{ConnectionState, Event, WorkflowState};
 use crate::logging::LogRecord;
 use crate::manager::Rift;
 use crate::profile::Profile;
-use crate::side::{Side, Target};
+use crate::side::Target;
 use crate::workflow::{PreparedStep, Workflow};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -96,7 +97,7 @@ impl Workflows {
         let registry = self.registry.clone();
         tokio::spawn(async move {
             let ready = !await_sides
-                || wait_for_sides(&rift, &key.profile, &targeted_sides(&steps), &cancellation)
+                || wait_for_targets(&rift, &key.profile, &sent_targets(&steps), &cancellation)
                     .await;
             let outcome = if ready {
                 run_steps(
@@ -244,41 +245,56 @@ fn outcome_record(key: &WorkflowKey, outcome: Outcome) -> LogRecord {
     record(log_record, key)
 }
 
-fn targeted_sides(steps: &[PreparedStep]) -> Vec<Side> {
-    [Side::A, Side::B]
-        .into_iter()
-        .filter(|side| {
-            steps.iter().any(|step| match step {
-                PreparedStep::Send { target, .. } => target.sides().contains(side),
-                PreparedStep::Wait(_) => false,
-            })
-        })
-        .collect()
+fn sent_targets(steps: &[PreparedStep]) -> Vec<Target> {
+    let mut targets = Vec::new();
+    for step in steps {
+        if let PreparedStep::Send { target, .. } = step {
+            if !targets.contains(target) {
+                targets.push(target.clone());
+            }
+        }
+    }
+    targets
 }
 
-fn sides_connected(rift: &Rift, profile: &str, sides: &[Side]) -> Option<bool> {
+fn is_ready(connection: &ConnectionStatus) -> bool {
+    connection.peers > 0 || matches!(connection.state, ConnectionState::Connected { .. })
+}
+
+fn side_ready(connections: &[ConnectionStatus]) -> bool {
+    connections.iter().any(is_ready)
+}
+
+fn target_ready(status: &BridgeStatus, target: &Target) -> bool {
+    match target {
+        Target::A => side_ready(&status.a),
+        Target::B => side_ready(&status.b),
+        Target::Both => side_ready(&status.a) && side_ready(&status.b),
+        Target::Connection(name) => status
+            .a
+            .iter()
+            .chain(&status.b)
+            .any(|connection| connection.connection == *name && is_ready(connection)),
+    }
+}
+
+fn targets_connected(rift: &Rift, profile: &str, targets: &[Target]) -> Option<bool> {
     let status = rift
         .status()
         .into_iter()
         .find(|status| status.profile == profile)?;
-    Some(sides.iter().all(|side| {
-        let side_status = match side {
-            Side::A => &status.a,
-            Side::B => &status.b,
-        };
-        side_status.peers > 0 || matches!(side_status.state, ConnectionState::Connected { .. })
-    }))
+    Some(targets.iter().all(|target| target_ready(&status, target)))
 }
 
-async fn wait_for_sides(
+async fn wait_for_targets(
     rift: &Rift,
     profile: &str,
-    sides: &[Side],
+    targets: &[Target],
     cancellation: &CancellationToken,
 ) -> bool {
     let mut events = rift.subscribe_lifecycle();
     loop {
-        match sides_connected(rift, profile, sides) {
+        match targets_connected(rift, profile, targets) {
             Some(true) => return true,
             Some(false) => {}
             None => return false,
@@ -309,7 +325,8 @@ async fn run_steps(
             }
             on_step(completed_cycles.saturating_add(1), index);
             match step {
-                PreparedStep::Send { target, bytes } => match inject(*target, bytes.clone()) {
+                PreparedStep::Send { target, bytes } => match inject(target.clone(), bytes.clone())
+                {
                     Ok(()) => {}
                     Err(Error::NotRunning(_)) => return Outcome::Stopped,
                     Err(error) => return Outcome::Failed(error),
@@ -358,14 +375,13 @@ mod tests {
     }
 
     fn idle_profile(name: &str) -> Profile {
-        let mut profile = Profile {
-            name: name.into(),
-            a: "tcp-server://127.0.0.1:0".parse().unwrap(),
-            b: "tcp-server://127.0.0.1:0".parse().unwrap(),
-            workflows: Vec::new(),
-        };
-        profile.a.enabled = false;
-        profile.b.enabled = false;
+        let mut profile = Profile::single(
+            name,
+            "tcp-server://127.0.0.1:0".parse().unwrap(),
+            "tcp-server://127.0.0.1:0".parse().unwrap(),
+        );
+        profile.a[0].enabled = false;
+        profile.b[0].enabled = false;
         profile
     }
 
@@ -617,8 +633,8 @@ mod tests {
         let workflows = Workflows::new(running_rift(&["gps", "other"]));
         let profile = Profile {
             name: "gps".into(),
-            a: "tcp://localhost:1".parse().unwrap(),
-            b: "tcp://localhost:2".parse().unwrap(),
+            a: vec!["tcp://localhost:1".parse().unwrap()],
+            b: vec!["tcp://localhost:2".parse().unwrap()],
             workflows: vec![
                 forever("auto", true),
                 forever("manual", false),

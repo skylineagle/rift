@@ -12,7 +12,7 @@ use crate::event::{ConnectionState, Event, Origin};
 use crate::logging::Injection;
 use crate::outlet::Outlet;
 use crate::peers::PeerCounter;
-use crate::side::Side;
+use crate::side::ConnectionId;
 
 pub(crate) struct Link {
     pub writes: mpsc::Receiver<WriteRequest>,
@@ -25,11 +25,26 @@ pub(crate) struct WriteRequest {
     receipt: Arc<Receipt>,
 }
 
+#[derive(Clone)]
+pub(crate) struct Confirmation(Arc<Mutex<Option<oneshot::Sender<()>>>>);
+
+impl Confirmation {
+    pub fn new(sender: oneshot::Sender<()>) -> Self {
+        Self(Arc::new(Mutex::new(Some(sender))))
+    }
+
+    fn confirm(&self) {
+        if let Some(sender) = self.0.lock().unwrap().take() {
+            let _ = sender.send(());
+        }
+    }
+}
+
 struct Receipt {
     event: Event,
     outlet: Arc<Outlet>,
     completed: AtomicBool,
-    confirmation: Mutex<Option<oneshot::Sender<()>>>,
+    confirmation: Mutex<Option<Confirmation>>,
 }
 
 impl WriteRequest {
@@ -45,7 +60,7 @@ impl WriteRequest {
         }
     }
 
-    pub fn confirming(self, confirmation: Option<oneshot::Sender<()>>) -> Self {
+    pub fn confirming(self, confirmation: Option<Confirmation>) -> Self {
         *self.receipt.confirmation.lock().unwrap() = confirmation;
         self
     }
@@ -70,10 +85,13 @@ impl WriteRequest {
     fn drop_reporter(&self) -> Option<DropReporter> {
         match &self.receipt.event {
             Event::Data {
-                profile, target, ..
+                profile,
+                target,
+                target_connection,
+                ..
             } => Some(DropReporter {
                 profile: profile.clone(),
-                side: *target,
+                connection: ConnectionId::new(*target, target_connection.clone()),
                 outlet: self.receipt.outlet.clone(),
             }),
             _ => None,
@@ -88,7 +106,7 @@ impl WriteRequest {
             }
             self.receipt.settle(event);
             if let Some(confirmation) = self.receipt.confirmation.lock().unwrap().take() {
-                let _ = confirmation.send(());
+                confirmation.confirm();
             }
         }
     }
@@ -104,6 +122,7 @@ impl Receipt {
         let Event::Data {
             profile,
             target,
+            target_connection,
             origin,
             bytes,
             delivered,
@@ -113,16 +132,17 @@ impl Receipt {
         else {
             return;
         };
-        let counters = self.outlet.traffic.side(*target);
+        let connection = ConnectionId::new(*target, target_connection.clone());
+        let counters = &self.outlet.traffic;
         if *delivered {
-            counters.record_delivered(*origin, bytes.len());
+            counters.record_delivered(&connection, *origin, bytes.len());
         } else {
-            counters.record_undelivered(*origin, bytes.len());
+            counters.record_undelivered(&connection, *origin, bytes.len());
         }
         if let (Origin::Injected, Some(logger)) = (origin, &self.outlet.logger) {
             logger.log_injection(Injection {
                 profile,
-                target: *target,
+                target: &connection,
                 bytes: bytes.len(),
                 delivered: *delivered,
                 undelivered_reason: undelivered_reason.as_deref(),
@@ -213,15 +233,18 @@ impl WriteSource for mpsc::Receiver<WriteRequest> {
 
 struct DropReporter {
     profile: String,
-    side: Side,
+    connection: ConnectionId,
     outlet: Arc<Outlet>,
 }
 
 impl DropReporter {
     fn report(&self, peer: Option<String>, chunks: u64) {
-        self.outlet
-            .events
-            .publish(Event::dropped(&self.profile, self.side, peer, chunks));
+        self.outlet.events.publish(Event::dropped(
+            &self.profile,
+            &self.connection,
+            peer,
+            chunks,
+        ));
     }
 }
 
@@ -281,16 +304,24 @@ mod tests {
     use super::*;
     use crate::side::Side;
 
+    fn forwarded(bytes: &[u8], origin: Origin) -> Event {
+        Event::data(
+            "test",
+            &ConnectionId::new(Side::A, "a1"),
+            &ConnectionId::new(Side::B, "b1"),
+            origin,
+            bytes,
+            true,
+        )
+    }
+
     #[test]
     fn broadcast_success_is_logged_once_after_a_recipient_writes() {
         let outlet = Arc::new(Outlet::detached(8));
         let mut received = outlet.events.subscribe();
         let bytes = Bytes::from_static(b"hello");
-        let request = WriteRequest::new(
-            bytes.clone(),
-            Event::data("test", Side::A, Side::B, Origin::Forwarded, &bytes, true),
-            outlet,
-        );
+        let request =
+            WriteRequest::new(bytes.clone(), forwarded(&bytes, Origin::Forwarded), outlet);
         let second_recipient = request.clone();
         assert!(received.try_recv().is_err());
         request.delivered();
@@ -313,8 +344,9 @@ mod tests {
         let outlet = Arc::new(Outlet::detached(8));
         let bytes = Bytes::from_static(b"hello");
         let request = |confirmation| {
-            let event = Event::data("test", Side::A, Side::B, Origin::Forwarded, &bytes, true);
-            WriteRequest::new(bytes.clone(), event, outlet.clone()).confirming(Some(confirmation))
+            let event = forwarded(&bytes, Origin::Forwarded);
+            WriteRequest::new(bytes.clone(), event, outlet.clone())
+                .confirming(Some(Confirmation::new(confirmation)))
         };
         let (sender, mut written) = oneshot::channel();
         let delivered = request(sender);
@@ -336,11 +368,7 @@ mod tests {
         let outlet = Arc::new(Outlet::detached(8));
         let mut received = outlet.events.subscribe();
         let bytes = Bytes::from_static(b"hello");
-        let request = WriteRequest::new(
-            bytes.clone(),
-            Event::data("test", Side::A, Side::B, Origin::Injected, &bytes, true),
-            outlet,
-        );
+        let request = WriteRequest::new(bytes.clone(), forwarded(&bytes, Origin::Injected), outlet);
         drop(request);
         assert!(
             matches!(received.try_recv().unwrap(), Event::Data { origin: Origin::Injected, delivered: false, bytes, .. } if bytes == b"hello")

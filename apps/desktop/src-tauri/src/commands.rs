@@ -1,8 +1,8 @@
 use std::fs;
 
 use rift_core::{
-    list_serial_ports, parse_payload, BridgeStatus, PayloadFormat, Profile, Result, SerialPortInfo,
-    Side, Target,
+    list_serial_ports, parse_payload, BridgeStatus, Error, PayloadFormat, Profile, Result,
+    SerialPortInfo, Side, SideConfig, Target,
 };
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::State;
@@ -86,6 +86,47 @@ pub fn save_profile(
 }
 
 #[tauri::command]
+pub async fn add_running_connection(
+    state: State<'_, AppState>,
+    name: String,
+    side: Side,
+    config: SideConfig,
+) -> Result<()> {
+    state.rift.add_connection(&name, side, config)
+}
+
+#[tauri::command]
+pub async fn remove_running_connection(
+    state: State<'_, AppState>,
+    name: String,
+    connection: String,
+) -> Result<()> {
+    state.rift.remove_connection(&name, &connection).await
+}
+
+#[tauri::command]
+pub fn rename_connection(
+    state: State<AppState>,
+    name: String,
+    old_name: String,
+    new_name: String,
+) -> Result<Profile> {
+    let mut store = state.store.lock().unwrap();
+    let mut profile = store
+        .get(&name)
+        .cloned()
+        .ok_or_else(|| Error::ProfileNotFound(name.clone()))?;
+    profile.rename_connection(&old_name, &new_name)?;
+    profile.validate()?;
+    if state.rift.running().contains(&name) {
+        state.rift.rename_connection(&name, &old_name, &new_name)?;
+    }
+    store.upsert(None, profile.clone())?;
+    store.save(&state.config_path)?;
+    Ok(profile)
+}
+
+#[tauri::command]
 pub async fn delete_profile(state: State<'_, AppState>, name: String) -> Result<()> {
     let _ = profile_lifecycle::stop(&state, &name).await;
     let mut store = state.store.lock().unwrap();
@@ -124,13 +165,49 @@ pub async fn set_side_enabled(
 ) -> Result<()> {
     if enabled {
         let profile = state.stored_profile(&name)?;
-        let config = match side {
-            Side::A => profile.a,
-            Side::B => profile.b,
-        };
-        state.rift.configure_side(&name, side, config).await
+        for (id, config) in profile.connection_ids().into_iter().zip(
+            profile
+                .a
+                .iter()
+                .chain(&profile.b)
+                .cloned()
+                .collect::<Vec<_>>(),
+        ) {
+            if id.side == side {
+                state
+                    .rift
+                    .configure_connection(&name, &id.name, config)
+                    .await?;
+            }
+        }
+        Ok(())
     } else {
         state.rift.set_side_enabled(&name, side, false).await
+    }
+}
+
+#[tauri::command]
+pub async fn set_connection_enabled(
+    state: State<'_, AppState>,
+    name: String,
+    connection: String,
+    enabled: bool,
+) -> Result<()> {
+    if enabled {
+        let mut profile = state.stored_profile(&name)?;
+        let config = profile
+            .connection_mut(&connection)
+            .map(|config| config.clone())
+            .ok_or_else(|| Error::ConnectionNotFound(connection.clone()))?;
+        state
+            .rift
+            .configure_connection(&name, &connection, config)
+            .await
+    } else {
+        state
+            .rift
+            .set_connection_enabled(&name, &connection, false)
+            .await
     }
 }
 

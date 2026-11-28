@@ -34,13 +34,15 @@ impl Statistics {
         current: &BTreeMap<String, ProfileTraffic>,
         interval: Duration,
     ) -> LogRecord {
-        let total = current.get(profile).copied().unwrap_or_default();
-        let earlier = self.reported.get(profile).copied().unwrap_or_default();
+        let total = current.get(profile).cloned().unwrap_or_default();
+        let earlier = self.reported.get(profile).cloned().unwrap_or_default();
+        let change = total.since(&earlier);
         LogRecord::info("stats.profile", format!("{profile} statistics"))
             .profile(profile)
             .field("interval_secs", interval.as_secs())
-            .field("a", total.a.since(earlier.a))
-            .field("b", total.b.since(earlier.b))
+            .field("a", change.a)
+            .field("b", change.b)
+            .field("connections", change.connections)
     }
 }
 

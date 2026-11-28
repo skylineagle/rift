@@ -67,10 +67,10 @@ async fn read_exact(stream: &mut TcpStream, length: usize) -> Vec<u8> {
 fn start(rift: &Rift, a: String, tcp_port: u16) {
     rift.start(Profile {
         name: "test".into(),
-        a: a.parse().unwrap(),
-        b: format!("tcp-server://127.0.0.1:{tcp_port}")
+        a: vec![a.parse().unwrap()],
+        b: vec![format!("tcp-server://127.0.0.1:{tcp_port}")
             .parse()
-            .unwrap(),
+            .unwrap()],
         workflows: Vec::new(),
     })
     .unwrap();

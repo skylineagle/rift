@@ -8,6 +8,34 @@ name = "relay"
 a = { kind = "udp-server", bind = "0.0.0.0:5000" }
 b = { kind = "tcp-client", address = "example.com:7000", enabled = false }
 
+# A side can hold several connections. A frame read on any enabled connection of one side is written to
+# every enabled connection of the other side; connections on the same side never exchange data.
+# Use an array of tables (or `a = [{ ... }, { ... }]`) and optionally name each connection (default a1, a2, b1, ...).
+# Workflows and `inject` can target a single connection by its name.
+# [[profile]]
+# name = "fan-out"
+#
+# [[profile.a]]
+# name = "dashboard"
+# kind = "tcp-server"
+# bind = "0.0.0.0:9100"
+#
+# [[profile.a]]
+# name = "logger"
+# kind = "tcp-server"
+# bind = "0.0.0.0:9101"
+#
+# [[profile.b]]
+# name = "modem"
+# kind = "uart"
+# port = "/dev/ttyUSB1"
+# baud_rate = 115200
+#
+# [[profile.b]]
+# name = "cloud"
+# kind = "tcp-client"
+# address = "example.com:7000"
+
 # Workflows belong to the [[profile]] table above them.
 # [[profile.workflows]]
 # name = "heartbeat"

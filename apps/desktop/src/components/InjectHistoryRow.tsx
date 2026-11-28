@@ -2,7 +2,7 @@ import { Check, RefreshCw } from "lucide-react";
 import { useState, type FC } from "react";
 
 import { TooltipButton } from "@/components/TooltipButton";
-import { FORMAT_LABELS, TARGET_LABELS, fileName } from "@/lib/injection";
+import { FORMAT_LABELS, targetLabel, fileName } from "@/lib/injection";
 import type { InjectHistoryEntry } from "@/stores/injectHistoryStore";
 import { cn } from "@/lib/utils";
 
@@ -47,9 +47,10 @@ export const InjectHistoryRow: FC<InjectHistoryRowProps> = ({
             entry.target === "Both" && "bg-accent-soft text-accent-text",
             entry.target === "A" && "text-ab",
             entry.target === "B" && "text-ba",
+            !["Both", "A", "B"].includes(entry.target) && "bg-surface-3 text-fg-2",
           )}
         >
-          {TARGET_LABELS[entry.target]}
+          {targetLabel(entry.target)}
         </span>
         <span className="w-7 flex-none text-[9.5px] font-[650] tracking-[0.05em] text-fg-3">
           {FORMAT_LABELS[entry.format]}

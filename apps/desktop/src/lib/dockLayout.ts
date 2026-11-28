@@ -4,10 +4,10 @@ import { isStackedVertically, swapPanels } from "@/lib/layoutTree";
 import type { PanelDrop, Side } from "@/lib/panelDrop";
 import { PANEL_TITLES, type PanelId } from "@/lib/panels";
 
-const STORAGE_KEY = "rift-layout";
+const STORAGE_KEY = "rift-layout-v2";
 const SIDEBAR_WIDTH = 212;
 const WORKFLOWS_WIDTH = 320;
-const ENDPOINTS_HEIGHT = 340;
+const LOG_HEIGHT_SHARE = 0.3;
 const INJECT_HEIGHT = 47;
 const UNBOUNDED = Number.MAX_SAFE_INTEGER;
 
@@ -35,12 +35,12 @@ const addPanel = (api: DockviewApi, id: PanelId, position?: AddPanelOptions["pos
 const addDefaultPanels = (api: DockviewApi) => {
   const profiles = addPanel(api, "profiles");
   const log = addPanel(api, "log", { referencePanel: "profiles", direction: "right" });
-  const endpoints = addPanel(api, "endpoints", { referencePanel: "log", direction: "above" });
+  addPanel(api, "endpoints", { referencePanel: "log", direction: "above" });
   const inject = addPanel(api, "inject", { referencePanel: "log", direction: "below" });
   const workflows = addPanel(api, "workflows", { referencePanel: "log", direction: "right" });
   inject.group.api.setConstraints({ maximumHeight: INJECT_HEIGHT });
   profiles.group.api.setSize({ width: SIDEBAR_WIDTH });
-  endpoints.group.api.setSize({ height: ENDPOINTS_HEIGHT });
+  log.group.api.setSize({ height: Math.round(api.height * LOG_HEIGHT_SHARE) });
   workflows.group.api.setSize({ width: WORKFLOWS_WIDTH });
   log.api.setActive();
 };

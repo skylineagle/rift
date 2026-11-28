@@ -9,13 +9,13 @@ export type SideStatusName =
   | "error"
   | "disabled";
 
-export type SideRuntime = {
+export type ConnectionRuntime = {
   status: SideStatusName;
   peers: string[];
   detail: string;
 };
 
-export const IDLE_SIDE: SideRuntime = { status: "idle", peers: [], detail: "" };
+export const IDLE_CONNECTION: ConnectionRuntime = { status: "idle", peers: [], detail: "" };
 
 const LABELS: Record<SideStatusName, string> = {
   idle: "Stopped",
@@ -30,10 +30,10 @@ const LABELS: Record<SideStatusName, string> = {
 export const statusLabel = (kind: EndpointKind, status: SideStatusName) =>
   kind === "uart" && status === "connected" ? "Open" : LABELS[status];
 
-export const nextSideRuntime = (
-  current: SideRuntime,
+export const nextConnectionRuntime = (
+  current: ConnectionRuntime,
   state: ConnectionState,
-): SideRuntime => {
+): ConnectionRuntime => {
   switch (state.state) {
     case "disabled":
       return { status: "disabled", peers: [], detail: "" };
@@ -81,7 +81,7 @@ export const describeConnectionState = (state: ConnectionState) => {
 
 export const overallStatus = (
   running: boolean,
-  statuses: [SideStatusName, SideStatusName],
+  statuses: SideStatusName[],
 ): SideStatusName => {
   if (!running) return "idle";
   const active = statuses.filter((status) => status !== "disabled");
@@ -95,7 +95,7 @@ export const overallStatus = (
 
 export const sideDetail = (
   kind: EndpointKind,
-  runtime: SideRuntime,
+  runtime: ConnectionRuntime,
   running: boolean,
 ) => {
   if (runtime.status === "disabled") return "paused";
@@ -108,3 +108,6 @@ export const sideDetail = (
   if (runtime.status === "disconnected") return "disconnected";
   return "";
 };
+
+export const isConnectionActive = (running: boolean, runtime: ConnectionRuntime) =>
+  running && runtime.status !== "disabled" && runtime.status !== "idle";

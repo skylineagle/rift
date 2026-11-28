@@ -8,8 +8,8 @@ import {
   InjectPreview,
   type InjectPreviewResult,
 } from "@/components/InjectPreview";
-import { SegmentedControl } from "@/components/SegmentedControl";
 import { SelectField } from "@/components/SelectField";
+import { TargetSelect } from "@/components/TargetSelect";
 import { TooltipButton } from "@/components/TooltipButton";
 import { WorkflowRunningChip } from "@/components/WorkflowRunningChip";
 import { WorkflowToggleButton } from "@/components/WorkflowToggleButton";
@@ -17,7 +17,6 @@ import { useIsRunning } from "@/hooks/useBridge";
 import { useStore } from "@/hooks/useStore";
 import { errorMessage } from "@/lib/format";
 import { FORMAT_OPTIONS, PLACEHOLDERS, fileName } from "@/lib/injection";
-import { targetItems } from "@/lib/targetItems";
 import * as api from "@/lib/tauriApi";
 import type { PayloadFormat, Target } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -29,8 +28,6 @@ import {
 } from "@/stores/injectHistoryStore";
 
 export type InjectBarProps = { profileName: string };
-
-const TARGET_ITEMS = targetItems("Inject into");
 
 const EMPTY_PREVIEW: InjectPreviewResult = { bytes: [], error: null };
 
@@ -111,12 +108,7 @@ export const InjectBar: FC<InjectBarProps> = ({ profileName }) => {
 
   return (
     <div className="flex min-w-0 items-center gap-1.5 bg-surface-2 px-3 py-2">
-      <SegmentedControl
-        ariaLabel="Inject target"
-        items={TARGET_ITEMS}
-        value={target}
-        onValueChange={setTarget}
-      />
+      <TargetSelect ariaLabel="Inject target" value={target} onValueChange={setTarget} />
       <SelectField
         ariaLabel="Payload format"
         className="w-[84px] flex-none"

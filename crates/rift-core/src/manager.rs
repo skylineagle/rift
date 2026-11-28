@@ -11,7 +11,7 @@ use crate::event::Event;
 use crate::logging::{LogRecord, Logger};
 use crate::outlet::{EventChannels, Outlet};
 use crate::profile::Profile;
-use crate::side::{Side, Target};
+use crate::side::{ConnectionId, Side, Target};
 use crate::side_config::SideConfig;
 use crate::traffic::{ProfileTraffic, TrafficRegistry};
 
@@ -62,6 +62,7 @@ impl Rift {
     }
 
     pub fn start(&self, profile: Profile) -> Result<()> {
+        profile.validate()?;
         let mut bridges = self.bridges.lock().unwrap();
         if bridges.contains_key(&profile.name) {
             return Err(Error::AlreadyRunning(profile.name));
@@ -116,20 +117,90 @@ impl Rift {
 
     pub async fn set_side_enabled(&self, name: &str, side: Side, enabled: bool) -> Result<()> {
         let bridge = self.update_running(name, |profile| {
-            side_config(profile, side).enabled = enabled;
-            self.logger.log(side_record(profile, side));
+            for config in profile.connections_mut(side) {
+                config.enabled = enabled;
+            }
+            for id in profile.connection_ids().iter().filter(|id| id.side == side) {
+                self.logger.log(connection_record(profile, id));
+            }
+            Ok(())
         })?;
         bridge.set_side_enabled(side, enabled).await;
         Ok(())
     }
 
-    pub async fn configure_side(&self, name: &str, side: Side, config: SideConfig) -> Result<()> {
+    pub async fn set_connection_enabled(
+        &self,
+        name: &str,
+        connection: &str,
+        enabled: bool,
+    ) -> Result<()> {
         let bridge = self.update_running(name, |profile| {
-            *side_config(profile, side) = config.clone();
-            self.logger.log(side_record(profile, side));
+            let config = profile
+                .connection_mut(connection)
+                .ok_or_else(|| Error::ConnectionNotFound(connection.to_string()))?;
+            config.enabled = enabled;
+            self.log_connection(profile, connection);
+            Ok(())
         })?;
-        bridge.configure_side(side, config).await;
+        bridge.set_connection_enabled(connection, enabled).await
+    }
+
+    pub async fn configure_connection(
+        &self,
+        name: &str,
+        connection: &str,
+        config: SideConfig,
+    ) -> Result<()> {
+        let bridge = self.update_running(name, |profile| {
+            let slot = profile
+                .connection_mut(connection)
+                .ok_or_else(|| Error::ConnectionNotFound(connection.to_string()))?;
+            *slot = config.clone();
+            self.log_connection(profile, connection);
+            Ok(())
+        })?;
+        bridge.configure_connection(connection, config).await
+    }
+
+    pub fn add_connection(&self, name: &str, side: Side, config: SideConfig) -> Result<()> {
+        let mut bridges = self.bridges.lock().unwrap();
+        let running = bridges
+            .get_mut(name)
+            .ok_or_else(|| Error::NotRunning(name.to_string()))?;
+        let mut grown = running.profile.clone();
+        grown.add_connection(side, config.clone())?;
+        running.bridge.add_connection(side, config)?;
+        running.profile = grown;
         Ok(())
+    }
+
+    pub async fn remove_connection(&self, name: &str, connection: &str) -> Result<()> {
+        let bridge = self.update_running(name, |profile| profile.remove_connection(connection))?;
+        bridge.remove_connection(connection).await
+    }
+
+    pub fn rename_connection(&self, name: &str, old_name: &str, new_name: &str) -> Result<()> {
+        let new_name = new_name.trim();
+        let mut bridges = self.bridges.lock().unwrap();
+        let running = bridges
+            .get_mut(name)
+            .ok_or_else(|| Error::NotRunning(name.to_string()))?;
+        let mut renamed = running.profile.clone();
+        renamed.rename_connection(old_name, new_name)?;
+        running.bridge.rename_connection(old_name, new_name)?;
+        running.profile = renamed;
+        Ok(())
+    }
+
+    fn log_connection(&self, profile: &Profile, connection: &str) {
+        if let Some(id) = profile
+            .connection_ids()
+            .iter()
+            .find(|id| id.name == connection)
+        {
+            self.logger.log(connection_record(profile, id));
+        }
     }
 
     async fn stop_running(&self, running: RunningProfile) {
@@ -141,12 +212,16 @@ impl Rift {
         ));
     }
 
-    fn update_running(&self, name: &str, update: impl FnOnce(&mut Profile)) -> Result<Arc<Bridge>> {
+    fn update_running(
+        &self,
+        name: &str,
+        update: impl FnOnce(&mut Profile) -> Result<()>,
+    ) -> Result<Arc<Bridge>> {
         let mut bridges = self.bridges.lock().unwrap();
         let running = bridges
             .get_mut(name)
             .ok_or_else(|| Error::NotRunning(name.to_string()))?;
-        update(&mut running.profile);
+        update(&mut running.profile)?;
         Ok(running.bridge.clone())
     }
 
@@ -166,8 +241,7 @@ impl Rift {
             .get(name)
             .filter(|_| !cancellation.is_cancelled())
             .ok_or_else(|| Error::NotRunning(name.to_string()))?;
-        running.bridge.inject(target, bytes);
-        Ok(())
+        running.bridge.inject(&target, bytes)
     }
 
     pub(crate) fn lifetime_bound_token(&self, name: &str) -> Result<CancellationToken> {
@@ -221,30 +295,42 @@ impl Rift {
 fn profile_record(event: &str, action: &str, profile: &Profile) -> LogRecord {
     LogRecord::info(event, format!("{} {action}", profile.name))
         .profile(&profile.name)
-        .field("a", profile.a.endpoint.redacted())
-        .field("b", profile.b.endpoint.redacted())
-        .field("a_enabled", profile.a.enabled)
-        .field("b_enabled", profile.b.enabled)
+        .field("a", redacted_endpoints(&profile.a))
+        .field("b", redacted_endpoints(&profile.b))
+        .field("a_enabled", any_enabled(&profile.a))
+        .field("b_enabled", any_enabled(&profile.b))
 }
 
-fn side_config(profile: &mut Profile, side: Side) -> &mut SideConfig {
-    match side {
-        Side::A => &mut profile.a,
-        Side::B => &mut profile.b,
-    }
+fn redacted_endpoints(connections: &[SideConfig]) -> String {
+    connections
+        .iter()
+        .map(|config| config.endpoint.redacted())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
-fn side_record(profile: &mut Profile, side: Side) -> LogRecord {
-    let config = side_config(profile, side);
-    let (event, action) = if config.enabled {
+fn any_enabled(connections: &[SideConfig]) -> bool {
+    connections.iter().any(|config| config.enabled)
+}
+
+fn connection_record(profile: &Profile, id: &ConnectionId) -> LogRecord {
+    let config = profile
+        .connections(id.side)
+        .iter()
+        .enumerate()
+        .find(|(index, config)| config.effective_name(id.side, *index) == id.name)
+        .map(|(_, config)| config);
+    let enabled = config.is_some_and(|config| config.enabled);
+    let (event, action) = if enabled {
         ("side.enabled", "enabled")
     } else {
         ("side.disabled", "disabled")
     };
-    let endpoint = config.endpoint.redacted();
-    LogRecord::info(event, format!("{} {side} {action}", profile.name))
+    let endpoint = config.map(|config| config.endpoint.redacted());
+    LogRecord::info(event, format!("{} {} {action}", profile.name, id.name))
         .profile(&profile.name)
-        .side(side)
+        .side(id.side)
+        .field("connection", &id.name)
         .field("endpoint", endpoint)
 }
 
@@ -328,12 +414,14 @@ b = { kind = "tcp-server", bind = "127.0.0.1:0", enabled = false }
         let rift = Rift::with_logger(logger);
         let profile = Profile {
             name: "secrets".into(),
-            a: "amqp://user:hunter2@127.0.0.1:1?enabled=false"
+            a: vec!["amqp://user:hunter2@127.0.0.1:1?enabled=false"
                 .parse()
-                .unwrap(),
-            b: "ws://user:hunter2@127.0.0.1:1/feed?token=hunter2&enabled=false"
-                .parse()
-                .unwrap(),
+                .unwrap()],
+            b: vec![
+                "ws://user:hunter2@127.0.0.1:1/feed?token=hunter2&enabled=false"
+                    .parse()
+                    .unwrap(),
+            ],
             workflows: Vec::new(),
         };
         rift.start(profile).unwrap();

@@ -11,3 +11,6 @@ export const useSelectedProfile = () =>
 
 export const useIsStale = (name: string) =>
   useStore(profilesStore, (state) => state.staleNames.includes(name));
+
+export const useProfile = (name: string) =>
+  useStore(profilesStore, (state) => state.profiles.find((profile) => profile.name === name));

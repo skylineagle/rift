@@ -1,6 +1,6 @@
 use chrono::{DateTime, Local, Utc};
 use rift_core::format::{escaped_ascii, hex_dump_line};
-use rift_core::{Event, Origin, WorkflowState};
+use rift_core::{Event, Origin, Side, WorkflowState};
 
 use crate::arguments::LogFormat;
 
@@ -16,12 +16,16 @@ pub fn render(event: &Event, format: LogFormat, quiet: bool) -> Option<String> {
             profile,
             timestamp,
             source,
+            source_connection,
             target,
+            target_connection,
             origin,
             bytes,
             delivered,
             undelivered_reason,
         } => {
+            let source = label(*source, source_connection);
+            let target = label(*target, target_connection);
             let direction = match origin {
                 Origin::Received => format!("{source} received"),
                 Origin::Forwarded => format!("{source}→{target}"),
@@ -36,7 +40,7 @@ pub fn render(event: &Event, format: LogFormat, quiet: bool) -> Option<String> {
             } else {
                 undelivered_reason.as_ref().map_or_else(
                     || " [dropped]".to_string(),
-                    |reason| format!(" [not delivered: Side {target} is {reason}]"),
+                    |reason| format!(" [not delivered: {target} is {reason}]"),
                 )
             };
             Some(format!(
@@ -48,15 +52,22 @@ pub fn render(event: &Event, format: LogFormat, quiet: bool) -> Option<String> {
             profile,
             timestamp,
             side,
+            connection,
             state,
-        } => Some(format!("{} {profile} {side} {state}", clock(timestamp))),
+        } => Some(format!(
+            "{} {profile} {} {state}",
+            clock(timestamp),
+            label(*side, connection)
+        )),
         Event::Dropped {
             profile,
             timestamp,
             side,
+            connection,
             peer,
             chunks,
         } => {
+            let side = label(*side, connection);
             let peer = peer
                 .as_ref()
                 .map_or_else(String::new, |peer| format!(" {peer}"));
@@ -75,6 +86,14 @@ pub fn render(event: &Event, format: LogFormat, quiet: bool) -> Option<String> {
             clock(timestamp),
             describe_workflow(state)
         )),
+    }
+}
+
+fn label(side: Side, connection: &str) -> String {
+    if connection.is_empty() {
+        side.to_string()
+    } else {
+        format!("{side}:{connection}")
     }
 }
 
@@ -109,16 +128,24 @@ fn clock(timestamp: &DateTime<Utc>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rift_core::Side;
+    use rift_core::ConnectionId;
+
+    fn a1() -> ConnectionId {
+        ConnectionId::new(Side::A, "a1")
+    }
+
+    fn b1() -> ConnectionId {
+        ConnectionId::new(Side::B, "b1")
+    }
 
     #[test]
     fn distinguishes_receive_forward_and_injection_in_text_and_json() {
         for (origin, label) in [
-            (Origin::Received, "A received"),
-            (Origin::Forwarded, "A→B"),
-            (Origin::Injected, "inject→B"),
+            (Origin::Received, "A:a1 received"),
+            (Origin::Forwarded, "A:a1→B:b1"),
+            (Origin::Injected, "inject→B:b1"),
         ] {
-            let event = Event::data("test", Side::A, Side::B, origin, b"hello", true);
+            let event = Event::data("test", &a1(), &b1(), origin, b"hello", true);
             assert!(render(&event, LogFormat::Text, false)
                 .unwrap()
                 .contains(label));
@@ -131,7 +158,7 @@ mod tests {
 
     #[test]
     fn unavailable_listener_reason_is_visible_without_an_error_status() {
-        let mut event = Event::data("test", Side::B, Side::A, Origin::Injected, b"hello", false);
+        let mut event = Event::data("test", &b1(), &a1(), Origin::Injected, b"hello", false);
         if let Event::Data {
             undelivered_reason, ..
         } = &mut event
@@ -140,20 +167,14 @@ mod tests {
         }
         assert!(render(&event, LogFormat::Text, false)
             .unwrap()
-            .contains("Side A is listening but has no connected clients"));
+            .contains("A:a1 is listening but has no connected clients"));
     }
 
     #[test]
     fn paused_injections_explain_both_targets_without_error_labels() {
-        for side in [Side::A, Side::B] {
-            let mut event = Event::data(
-                "test",
-                side.opposite(),
-                side,
-                Origin::Injected,
-                b"hello",
-                false,
-            );
+        for (source, target) in [(b1(), a1()), (a1(), b1())] {
+            let mut event =
+                Event::data("test", &source, &target, Origin::Injected, b"hello", false);
             if let Event::Data {
                 undelivered_reason, ..
             } = &mut event
@@ -162,7 +183,10 @@ mod tests {
             }
             for format in [LogFormat::Text, LogFormat::Hex] {
                 let text = render(&event, format, false).unwrap();
-                assert!(text.contains(&format!("not delivered: Side {side} is paused")));
+                assert!(text.contains(&format!(
+                    "not delivered: {}:{} is paused",
+                    target.side, target.name
+                )));
                 assert!(!text.to_lowercase().contains("error"));
             }
             let json = render(&event, LogFormat::Json, false).unwrap();
@@ -192,7 +216,7 @@ mod tests {
 
     #[test]
     fn old_data_events_still_deserialize() {
-        let event = Event::data("test", Side::A, Side::B, Origin::Forwarded, b"hello", false);
+        let event = Event::data("test", &a1(), &b1(), Origin::Forwarded, b"hello", false);
         let json = serde_json::to_string(&event).unwrap();
         assert!(json.contains("\"origin\":\"forwarded\""));
         assert_eq!(serde_json::from_str::<Event>(&json).unwrap(), event);

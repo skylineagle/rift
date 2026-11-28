@@ -24,7 +24,7 @@ const click = async (label: string) => {
   if (!button) throw new Error(`Missing ${label}`);
   await act(async () => button.click());
 };
-const row = (id: number) => ({ ...rowFromEvent({ type: "data", profile: "test", timestamp: "2026-11-16T00:00:00Z", source: "A", target: "B", origin: "received", bytes: Uint8Array.of(65), length: 1, delivered: true }), id });
+const row = (id: number) => ({ ...rowFromEvent({ type: "data", profile: "test", timestamp: "2026-11-16T00:00:00Z", source: "A", source_connection: "a1", target: "B", target_connection: "b1", origin: "received", bytes: Uint8Array.of(65), length: 1, delivered: true }), id });
 
 test("scroll-up holds new rows, chip and manual bottom resume, explicit pause remains", async () => {
   let jumps = 0;

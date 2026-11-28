@@ -87,7 +87,7 @@ mod tests {
     fn accepts_canonical_toml_regardless_of_extension() {
         let profiles = prepare_config_import(PROFILE, "config.json", &[]).unwrap();
         assert_eq!(profiles[0].name, "gps");
-        assert!(profiles[0].a.enabled);
+        assert!(profiles[0].a[0].enabled);
         assert_eq!(
             prepare_config_import(
                 include_str!("../../../examples/rift.toml"),

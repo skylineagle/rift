@@ -262,7 +262,11 @@ impl FromStr for SideConfig {
         let enabled = options.take_parsed("enabled", true)?;
         let endpoint = build_endpoint(scheme, location, &mut options)?;
         options.finish()?;
-        Ok(SideConfig { endpoint, enabled })
+        Ok(SideConfig {
+            name: None,
+            endpoint,
+            enabled,
+        })
     }
 }
 

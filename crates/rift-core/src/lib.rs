@@ -22,7 +22,7 @@ mod uri;
 mod workflow;
 mod workflow_runner;
 
-pub use bridge::{Bridge, BridgeStatus, SideStatus};
+pub use bridge::{Bridge, BridgeStatus, ConnectionStatus};
 pub use config_import::{prepare_config_import, ConfigImportError, MAX_CONFIG_IMPORT_BYTES};
 pub use config_path::resolve_config_path;
 pub use endpoint::{
@@ -37,7 +37,7 @@ pub use manager::Rift;
 pub use payload::{parse_payload, PayloadFormat};
 pub use profile::{Profile, ProfileStore};
 pub use serial::{list_serial_ports, SerialPortInfo};
-pub use side::{Side, Target};
+pub use side::{ConnectionId, Side, Target};
 pub use side_config::SideConfig;
 pub use traffic::{ProfileTraffic, SideTraffic, TrafficRegistry};
 pub use workflow::{Workflow, WorkflowStep};

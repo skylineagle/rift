@@ -1,5 +1,5 @@
 use anyhow::{anyhow, Result};
-use rift_core::{parse_payload, PayloadFormat, Side, Target};
+use rift_core::{parse_payload, PayloadFormat, Target};
 
 pub struct InjectCommand {
     pub target: Target,
@@ -7,7 +7,7 @@ pub struct InjectCommand {
 }
 
 pub struct SideSwitchCommand {
-    pub side: Side,
+    pub target: Target,
     pub enabled: bool,
 }
 
@@ -26,7 +26,7 @@ pub fn parse(line: &str) -> Result<Command> {
     let (word, payload) = split_word(rest);
     if destination.is_empty() || word.is_empty() {
         return Err(anyhow!(
-            "expected `[profile:]<a|b|both> <text|hex|bin|file> <payload>` or `[profile:]<a|b> <on|off>`"
+            "expected `[profile:]<a|b|both|connection> <text|hex|bin|file> <payload>` or `[profile:]<a|b|connection> <on|off>`"
         ));
     }
     let (profile, target_word) = match destination.split_once(':') {
@@ -36,7 +36,7 @@ pub fn parse(line: &str) -> Result<Command> {
     let target: Target = target_word.parse()?;
     let action = match parse_switch(word) {
         Some(enabled) => CommandAction::SwitchSide(SideSwitchCommand {
-            side: single_side(target)?,
+            target: switchable(target)?,
             enabled,
         }),
         None => {
@@ -58,11 +58,12 @@ fn parse_switch(word: &str) -> Option<bool> {
     }
 }
 
-fn single_side(target: Target) -> Result<Side> {
+fn switchable(target: Target) -> Result<Target> {
     match target {
-        Target::A => Ok(Side::A),
-        Target::B => Ok(Side::B),
-        Target::Both => Err(anyhow!("on/off needs a single side, a or b")),
+        Target::Both => Err(anyhow!(
+            "on/off needs a single side or connection, not both"
+        )),
+        single => Ok(single),
     }
 }
 
@@ -117,18 +118,28 @@ mod tests {
     fn parses_side_switches() {
         let (profile, command) = switch("b off");
         assert_eq!(profile, None);
-        assert_eq!(command.side, Side::B);
+        assert_eq!(command.target, Target::B);
         assert!(!command.enabled);
         let (profile, command) = switch("gps:A ON");
         assert_eq!(profile.as_deref(), Some("gps"));
-        assert_eq!(command.side, Side::A);
+        assert_eq!(command.target, Target::A);
         assert!(command.enabled);
+    }
+
+    #[test]
+    fn addresses_a_single_connection() {
+        let (profile, command) = inject("gps:modem text hi");
+        assert_eq!(profile.as_deref(), Some("gps"));
+        assert_eq!(command.target, Target::Connection("modem".into()));
+        let (_, command) = switch("modem off");
+        assert_eq!(command.target, Target::Connection("modem".into()));
+        assert!(!command.enabled);
     }
 
     #[test]
     fn rejects_incomplete_commands() {
         assert!(parse("a").is_err());
-        assert!(parse("x text hi").is_err());
+        assert!(parse("x nope hi").is_err());
         assert!(parse("a nope hi").is_err());
         assert!(parse("both off").is_err());
     }

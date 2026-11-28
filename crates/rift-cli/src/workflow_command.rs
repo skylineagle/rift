@@ -99,8 +99,8 @@ mod tests {
     fn describes_configured_workflows() {
         let profile = Profile {
             name: "gps".into(),
-            a: "tcp://localhost:1".parse().unwrap(),
-            b: "tcp://localhost:2".parse().unwrap(),
+            a: vec!["tcp://localhost:1".parse().unwrap()],
+            b: vec!["tcp://localhost:2".parse().unwrap()],
             workflows: vec![rift_core::Workflow {
                 name: "beat".into(),
                 autostart: true,

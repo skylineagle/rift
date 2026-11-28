@@ -1,10 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 
+import { normalizeProfile } from "@/lib/connections";
 import type {
   BridgeStatus,
   LoggingConfig,
   PayloadFormat,
   Profile,
+  SideConfig,
   SerialPortInfo,
   SideName,
   Target,
@@ -12,18 +14,29 @@ import type {
   WorkflowStatus,
 } from "@/lib/types";
 
-export const listProfiles = () => invoke<Profile[]>("list_profiles");
+const normalizedProfiles = (profiles: Profile[]) => profiles.map(normalizeProfile);
+
+export const listProfiles = () => invoke<Profile[]>("list_profiles").then(normalizedProfiles);
 
 export const prepareConfigImport = (content: string, filename: string, existingNames: string[]) =>
-  invoke<Profile[]>("prepare_config_import", { content, filename, existingNames });
+  invoke<Profile[]>("prepare_config_import", { content, filename, existingNames }).then(normalizedProfiles);
 
 export const importConfig = (content: string, filename: string) =>
-  invoke<Profile[]>("import_config", { content, filename });
+  invoke<Profile[]>("import_config", { content, filename }).then(normalizedProfiles);
 
 export const readConfigFile = (path: string) => invoke<string>("read_config_file", { path });
 
 export const saveProfile = (previousName: string | null, profile: Profile) =>
-  invoke<void>("save_profile", { previousName, profile });
+  invoke<void>("save_profile", { previousName, profile: normalizeProfile(profile) });
+
+export const renameConnection = (name: string, oldName: string, newName: string) =>
+  invoke<Profile>("rename_connection", { name, oldName, newName }).then(normalizeProfile);
+
+export const addRunningConnection = (name: string, side: SideName, config: SideConfig) =>
+  invoke<void>("add_running_connection", { name, side, config });
+
+export const removeRunningConnection = (name: string, connection: string) =>
+  invoke<void>("remove_running_connection", { name, connection });
 
 export const deleteProfile = (name: string) =>
   invoke<void>("delete_profile", { name });
@@ -39,6 +52,9 @@ export const restartProfile = (name: string) =>
 
 export const setSideEnabled = (name: string, side: SideName, enabled: boolean) =>
   invoke<void>("set_side_enabled", { name, side, enabled });
+
+export const setConnectionEnabled = (name: string, connection: string, enabled: boolean) =>
+  invoke<void>("set_connection_enabled", { name, connection, enabled });
 
 export const runningProfiles = () => invoke<string[]>("running_profiles");
 
