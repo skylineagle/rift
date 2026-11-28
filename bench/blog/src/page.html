@@ -121,6 +121,8 @@ input[type="range"] { width: 100%; accent-color: var(--signal-good); }
 .jump { justify-self: start; font: 500 0.85rem/1 var(--body); color: var(--accent); background: none; border: 1px solid currentColor; border-radius: 8px; padding: 8px 12px; cursor: pointer; }
 .jump:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 
+.causes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.causes p { font-size: 0.95rem; }
 .matrix { overflow-x: auto; }
 .matrix table { border-collapse: separate; border-spacing: 4px; min-width: 620px; width: 100%; }
 .matrix th { font: 500 0.75rem/1.2 var(--mono); color: var(--muted); text-align: left; padding: 4px 6px; }
@@ -272,6 +274,35 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
         <span class="queue-caption">One megabyte is about 5 ms of traffic at 200 MB/s. Any short hiccup on the receiving side fills it, which is why loss starts in bursts below the ceiling, not as a clean cutoff.</span>
       </div>
       <p>Two things follow. A fast TCP sender gets a stream with holes cut at random offsets, so anything framed on top sees corruption. And the sender cannot tell: as far as it knows, every write succeeded.</p>
+    </div>
+  </section>
+
+  <section class="wrap">
+    <div class="stack">
+      <span class="eyebrow">Where each cap comes from</span>
+      <h2>The side that writes sets the speed</h2>
+      <p class="read">Every path is the same three steps: one side reads a chunk, Rift hands it across, and the other side writes it out. Reading is almost never the problem, because when Rift is busy the reading side simply waits. The limit is how fast the <strong>writing</strong> side can empty its 256-slot queue. Once it falls behind, new chunks are dropped. So each side type has a cost as a source and a different cost as a destination.</p>
+      <div class="causes">
+        <div class="card">
+          <h3>TCP</h3>
+          <p><b>Out:</b> the fastest. The kernel takes a whole 4 KB chunk in one cheap write and has large socket buffers to absorb hiccups.</p>
+          <p><b>In:</b> reads come in 4 KB chunks, so the 256-slot queue holds about 1 MB. TCP is the only source that can wait politely, but Rift keeps reading, so the waiting never reaches your sender.</p>
+          <p class="muted">Cap: CPU. Each chunk is copied twice and announced to the logger, about one core per 100 MB/s.</p>
+        </div>
+        <div class="card">
+          <h3>UDP</h3>
+          <p><b>In:</b> every datagram is its own chunk. With 1 KB datagrams the same 256 slots hold only 256 KB, and each one costs a full system call. Rift tops out near 200,000 datagrams a second.</p>
+          <p><b>Out as server:</b> the weakest writer. One loop does both the receiving and the sending, and every chunk is sent to every known peer.</p>
+          <p class="muted">Cap: packets per second, not bytes. Bigger datagrams go much faster.</p>
+        </div>
+        <div class="card">
+          <h3>UART</h3>
+          <p><b>Out:</b> serial writes go through the kernel's terminal layer, which accepts only a few KB at a time and processes the data byte by byte. Rift waits for each 4 KB chunk to drain, and the same loop also handles reads. That is why it leaks above 10 MB/s even on a pty with no baud limit.</p>
+          <p><b>In:</b> reading a port is cheap and lands on a fast network writer, so it stays clean to about 50 MB/s.</p>
+          <p class="muted">Cap on real hardware: the baud rate. 115200 baud drains 11.5 KB/s, so anything faster sent into it is dropped.</p>
+        </div>
+      </div>
+      <p class="read muted">The 2 vCPU box is lower on every path for the same reason as TCP: Rift and the test harness share two cores, and the per-chunk work runs out of CPU first.</p>
     </div>
   </section>
 
