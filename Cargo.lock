@@ -3382,7 +3382,7 @@ dependencies = [
 
 [[package]]
 name = "rift-bridge-core"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "amqprs",
  "async-trait",
@@ -3406,7 +3406,7 @@ dependencies = [
 
 [[package]]
 name = "rift-cli"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3428,7 +3428,7 @@ dependencies = [
 
 [[package]]
 name = "rift-desktop"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "clap",
