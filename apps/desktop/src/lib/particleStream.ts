@@ -47,11 +47,11 @@ export const attachParticleStream = (
   const view = { running: false, targetAb: 0, targetBa: 0, ab: 0, ba: 0 };
 
   const resize = () => {
-    const bounds = canvas.getBoundingClientRect();
-    if (!bounds.width) return;
+    const { clientWidth, clientHeight } = canvas;
+    if (!clientWidth || !clientHeight) return;
     const ratio = devicePixelRatio || 1;
-    width = bounds.width;
-    height = bounds.height;
+    width = clientWidth;
+    height = clientHeight;
     canvas.width = Math.round(width * ratio);
     canvas.height = Math.round(height * ratio);
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -119,7 +119,6 @@ export const attachParticleStream = (
 
   const frame = (now: number) => {
     frameHandle = 0;
-    if (!width) resize();
     if (!width) return;
     view.ab += (view.targetAb - view.ab) * (motion.matches ? 1 : SMOOTHING);
     view.ba += (view.targetBa - view.ba) * (motion.matches ? 1 : SMOOTHING);
@@ -137,7 +136,7 @@ export const attachParticleStream = (
       Math.abs(view.ab - view.targetAb) > SETTLED_DELTA || Math.abs(view.ba - view.targetBa) > SETTLED_DELTA;
     const flowing = view.running && (isFlowing(view.ab) || isFlowing(view.ba));
     if (!document.hidden && (particles.length || settling || flowing)) {
-      frameHandle = requestAnimationFrame(frame);
+      kick();
     }
   };
 
@@ -161,6 +160,7 @@ export const attachParticleStream = (
     palette = null;
     kick();
   });
+  document.addEventListener("visibilitychange", resize);
   motion.addEventListener("change", kick);
   syncBridge();
 
@@ -169,6 +169,7 @@ export const attachParticleStream = (
     observer.disconnect();
     stopBridge();
     stopTheme();
+    document.removeEventListener("visibilitychange", resize);
     motion.removeEventListener("change", kick);
   };
 };

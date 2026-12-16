@@ -44,15 +44,16 @@ Rates are computed in the frontend from samples. Samples older than 1 second (`R
 
 ### Back pressure on the UI path
 
-Three limits keep a flood from freezing the UI. Each degrades to counts, not to a crash.
+These limits keep a flood from freezing the UI. Each degrades to counts, not to a crash.
 
 | Layer | Limit | On overflow |
 | --- | --- | --- |
 | Engine broadcast | 4096 events | Subscriber gets `Lagged(n)`. |
-| One batch | 500 data rows, 4 MiB | Oldest data rows become a `skipped` summary. |
+| One batch | 500 data rows, 1 MiB (4 MiB for a single chunk) | Oldest data rows become a `skipped` summary. |
+| Batches in flight | One, until `acknowledge_events` or 2 s | Events gather in the next batch, under the same limits. |
 | `logStore` per profile | 10 000 rows, 32 MiB of payload | Oldest rows are discarded (`newestWithinLimits`). |
 
-A lagged count reaches the UI as a status row in the log: "N events not shown, the log fell behind". A skipped summary becomes a single summarized row.
+A lagged count reaches the UI as a status row in the log: "N events not shown, the log fell behind". A skipped summary becomes a single summarized row. The expanded hex dump shows the first 64 KiB of a payload; export includes all of it.
 
 ### Hydration at startup
 

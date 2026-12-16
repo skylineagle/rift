@@ -48,7 +48,7 @@ export const SegmentedControl = <Value extends string>({
     >
       <span
         aria-hidden="true"
-        className="absolute top-0.5 bottom-0.5 left-0.5 -z-10 w-[calc((100%-4px)/var(--count))] translate-x-[calc(var(--index)*100%)] rounded-md bg-surface-4 shadow-[0_1px_2px_rgba(0,0,0,0.25),inset_0_0_0_1px_var(--line-2)] transition-transform duration-200 ease-io motion-reduce:transition-none"
+        className="absolute top-0.5 bottom-0.5 left-0.5 -z-10 w-[calc((100%-4px)/var(--count))] [transform:translateX(calc(var(--index)*100%))] rounded-md bg-surface-4 shadow-[0_1px_2px_rgba(0,0,0,0.25),inset_0_0_0_1px_var(--line-2)] transition-transform duration-200 ease-io motion-reduce:transition-none"
       />
       {items.map((item) => {
         const toggle = (

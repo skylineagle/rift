@@ -85,3 +85,10 @@ test("successful sends retain every payload format and file selection", async ()
     else expect(container.querySelector<HTMLInputElement>('[aria-label="Bytes to inject"]')?.value).toBe(value);
   }
 });
+
+test("a huge expanded payload renders a bounded hex dump and says what is hidden", async () => {
+  const { HexDump, DUMP_BYTE_LIMIT } = await import("@/components/HexDump");
+  await act(async () => root.render(<HexDump bytes={new Uint8Array(DUMP_BYTE_LIMIT * 4)} />));
+  expect(container.querySelectorAll("pre > div").length).toBe(DUMP_BYTE_LIMIT / 16 + 1);
+  expect(container.textContent).toContain("196,608 more bytes not shown");
+});

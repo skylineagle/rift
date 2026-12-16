@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { dropText, matchesFilter, rowFromEvent, rowToText } from "@/lib/logRows";
+import { createRowMatcher, dropText, matchesFilter, rowFromEvent, rowToText } from "@/lib/logRows";
 import type { DataEvent, Origin, SideName } from "@/lib/types";
 
 const eventFor = (origin: Origin, source: SideName = "A", delivered = true): DataEvent => ({
@@ -55,4 +55,18 @@ test("paused injections explain both targets as data rows without error labels",
     expect(matchesFilter(row, { direction: "all", injectedOnly: true, query: "paused" })).toBe(true);
     expect(row).toMatchObject({ origin: "injected", delivered: false, bytes: Uint8Array.of(104, 105) });
   }
+});
+
+test("row matcher evaluates each row once per filter and finds spaced or compact hex", () => {
+  const row = rowFromEvent(eventFor("forwarded"));
+  if (row.type !== "data") throw new Error("Expected a data row");
+  let reads = 0;
+  const bytes = row.bytes;
+  const counted = Object.defineProperty({ ...row }, "bytes", { get: () => { reads += 1; return bytes; } });
+  const matches = createRowMatcher({ direction: "all", injectedOnly: false, query: "68 69" });
+  expect(matches(counted)).toBe(true);
+  const firstReads = reads;
+  expect(matches(counted)).toBe(true);
+  expect(reads).toBe(firstReads);
+  expect(createRowMatcher({ direction: "all", injectedOnly: false, query: "zz" })(row)).toBe(false);
 });

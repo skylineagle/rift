@@ -39,18 +39,23 @@ const appendRows = (additions: Record<string, LogRow[]>) =>
 const laggedText = (lagged: number) =>
   `${formatInteger(lagged)} events not shown, the log fell behind`;
 
+const withLagNotice = (additions: Record<string, LogRow[]>, lagged: number) => {
+  const names = new Set([...Object.keys(logStore.getState().rows), ...Object.keys(additions)]);
+  return Object.fromEntries(
+    [...names].map((name) => [
+      name,
+      [statusRow(null, "warn", laggedText(lagged)), ...(additions[name] ?? [])],
+    ]),
+  );
+};
+
 subscribeToBatches((events, lagged) => {
   const additions: Record<string, LogRow[]> = {};
-  if (lagged > 0) {
-    Object.keys(logStore.getState().rows).forEach((name) => {
-      additions[name] = [statusRow(null, "warn", laggedText(lagged))];
-    });
-  }
   events.forEach((event) => {
     if (event.type === "workflow") return;
     (additions[event.profile] ??= []).push(rowFromEvent(event));
   });
-  appendRows(additions);
+  appendRows(lagged > 0 ? withLagNotice(additions, lagged) : additions);
 });
 
 export const appendLocalRow = (name: string, row: LogRow) =>

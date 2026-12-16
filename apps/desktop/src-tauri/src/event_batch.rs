@@ -5,7 +5,8 @@ use rift_core::{Event, Origin, Side};
 use serde::Serialize;
 
 const MAX_ROWS: usize = 500;
-const MAX_PAYLOAD_BYTES: usize = 4 << 20;
+const MAX_PAYLOAD_BYTES: usize = 1 << 20;
+const MAX_CHUNK_BYTES: usize = 4 << 20;
 
 #[derive(PartialEq, Eq, Hash)]
 struct SkipKey {
@@ -47,8 +48,9 @@ struct Header {
 
 #[derive(Default)]
 pub struct EventBatch {
-    events: VecDeque<Event>,
-    data_rows: usize,
+    data: VecDeque<(u64, Event)>,
+    others: Vec<(u64, Event)>,
+    sequence: u64,
     payload_bytes: usize,
     skipped: HashMap<SkipKey, Skipped>,
     lagged: u64,
@@ -56,7 +58,10 @@ pub struct EventBatch {
 
 impl EventBatch {
     pub fn is_empty(&self) -> bool {
-        self.events.is_empty() && self.skipped.is_empty() && self.lagged == 0
+        self.data.is_empty()
+            && self.others.is_empty()
+            && self.skipped.is_empty()
+            && self.lagged == 0
     }
 
     pub fn lagged(&mut self, events: u64) {
@@ -64,40 +69,43 @@ impl EventBatch {
     }
 
     pub fn push(&mut self, event: Event) {
-        if let Event::Data { bytes, .. } = &event {
-            self.data_rows += 1;
-            self.payload_bytes += bytes.len();
-        }
-        self.events.push_back(event);
-        while self.data_rows > MAX_ROWS || self.payload_bytes > MAX_PAYLOAD_BYTES {
+        self.sequence += 1;
+        let Event::Data { bytes, .. } = &event else {
+            self.others.push((self.sequence, event));
+            return;
+        };
+        self.payload_bytes += bytes.len();
+        self.data.push_back((self.sequence, event));
+        while self.is_over_limit() {
             self.skip_oldest_data();
         }
     }
 
+    fn is_over_limit(&self) -> bool {
+        self.data.len() > MAX_ROWS
+            || self.payload_bytes > MAX_CHUNK_BYTES
+            || (self.data.len() > 1 && self.payload_bytes > MAX_PAYLOAD_BYTES)
+    }
+
     fn skip_oldest_data(&mut self) {
-        let Some(index) = self
-            .events
-            .iter()
-            .position(|event| matches!(event, Event::Data { .. }))
+        let Some((
+            _,
+            Event::Data {
+                profile,
+                timestamp,
+                source,
+                source_connection,
+                target,
+                target_connection,
+                origin,
+                bytes,
+                delivered,
+                ..
+            },
+        )) = self.data.pop_front()
         else {
             return;
         };
-        let Some(Event::Data {
-            profile,
-            timestamp,
-            source,
-            source_connection,
-            target,
-            target_connection,
-            origin,
-            bytes,
-            delivered,
-            ..
-        }) = self.events.remove(index)
-        else {
-            return;
-        };
-        self.data_rows -= 1;
         self.payload_bytes -= bytes.len();
         let key = SkipKey {
             profile: profile.clone(),
@@ -127,10 +135,12 @@ impl EventBatch {
 
     pub fn encode(self) -> Vec<u8> {
         let mut payload = Vec::with_capacity(self.payload_bytes);
-        let rows = self
-            .events
+        let mut events: Vec<(u64, Event)> = self.others;
+        events.extend(self.data);
+        events.sort_by_key(|(sequence, _)| *sequence);
+        let rows = events
             .into_iter()
-            .map(|mut event| {
+            .map(|(_, mut event)| {
                 let length = match &mut event {
                     Event::Data { bytes, .. } => {
                         payload.extend_from_slice(bytes);
@@ -185,8 +195,8 @@ mod tests {
         for _ in 0..MAX_ROWS + 3 {
             batch.push(data(10));
         }
-        assert_eq!(batch.data_rows, MAX_ROWS);
-        assert!(matches!(batch.events.front(), Some(Event::Status { .. })));
+        assert_eq!(batch.data.len(), MAX_ROWS);
+        assert!(matches!(batch.others[..], [(1, Event::Status { .. })]));
         let skipped: Vec<&Skipped> = batch.skipped.values().collect();
         assert_eq!((skipped[0].chunks, skipped[0].length), (3, 30));
     }
@@ -203,5 +213,27 @@ mod tests {
         assert_eq!(header["rows"][0]["length"], 3);
         assert_eq!(header["rows"][1]["length"], 2);
         assert_eq!(&frame[4 + header_length..], &[7, 7, 7, 7, 7]);
+    }
+
+    #[test]
+    fn overload_stays_within_the_payload_cap_and_accounts_for_every_chunk() {
+        let mut batch = EventBatch::default();
+        for _ in 0..100 {
+            batch.push(data(64 << 10));
+        }
+        let skipped = batch.skipped.values().next().unwrap();
+        assert!(batch.payload_bytes <= MAX_PAYLOAD_BYTES);
+        assert_eq!(skipped.chunks as usize + batch.data.len(), 100);
+        assert_eq!(skipped.length + batch.payload_bytes, 100 * (64 << 10));
+    }
+
+    #[test]
+    fn a_single_large_chunk_is_shown_up_to_the_chunk_cap() {
+        let mut batch = EventBatch::default();
+        batch.push(data(MAX_CHUNK_BYTES));
+        assert_eq!(batch.data.len(), 1);
+        batch.push(data(MAX_CHUNK_BYTES + 1));
+        assert!(batch.data.is_empty());
+        assert_eq!(batch.skipped.values().next().unwrap().chunks, 2);
     }
 }

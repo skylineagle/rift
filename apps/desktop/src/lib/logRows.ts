@@ -1,3 +1,4 @@
+import { containsHexDigits, containsPrintableText } from "@/lib/byteSearch";
 import { describeConnectionState } from "@/lib/sideStatus";
 import { formatBytes, formatInteger, hexString, printableAscii } from "@/lib/format";
 import type { DroppedEvent, Origin, RiftEvent, SideName, SkippedEvent, WorkflowEvent } from "@/lib/types";
@@ -89,12 +90,18 @@ export const matchesFilter = (row: LogRow, filter: LogFilter) => {
   if (filter.injectedOnly && row.origin !== "injected") return false;
   if (!query) return true;
   if (!row.delivered && dropText(row).toLowerCase().includes(query)) return true;
-  const hex = hexString(row.bytes).toLowerCase();
-  return (
-    printableAscii(row.bytes).toLowerCase().includes(query) ||
-    hex.includes(query) ||
-    hex.replaceAll(" ", "").includes(query.replace(/\s/g, ""))
-  );
+  if (containsPrintableText(row.bytes, query)) return true;
+  const digits = query.replace(/\s/g, "");
+  return /^[0-9a-f]+$/.test(digits) && containsHexDigits(row.bytes, digits);
+};
+
+export const createRowMatcher = (filter: LogFilter) => {
+  const results = new WeakMap<LogRow, boolean>();
+  return (row: LogRow) => {
+    const result = results.get(row) ?? matchesFilter(row, filter);
+    results.set(row, result);
+    return result;
+  };
 };
 
 export const rowToText = (row: LogRow) => {

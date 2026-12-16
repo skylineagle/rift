@@ -17,6 +17,11 @@ pub fn subscribe_events(sink: State<EventSink>, channel: Channel<InvokeResponseB
 }
 
 #[tauri::command]
+pub fn acknowledge_events(sink: State<EventSink>) {
+    sink.acknowledge();
+}
+
+#[tauri::command]
 pub fn list_profiles(state: State<AppState>) -> Vec<Profile> {
     state.store.lock().unwrap().list().to_vec()
 }

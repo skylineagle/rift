@@ -79,7 +79,7 @@ export const SideCard: FC<SideCardProps> = ({ profileName, connection, removable
         </div>
         {edited && <span className={cn("text-[11px] font-medium", mirrored ? "text-ba" : "text-ab")}>Edited</span>}
         <StatusPill kind={endpoint.kind} status={runtime.status} />
-        {(endpoint.kind === "tcp-server" || endpoint.kind === "websocket-server") && runtime.status === "connected" && <span className="shrink-0 rounded-md bg-[color-mix(in_srgb,var(--ok)_14%,transparent)] px-1.5 py-1 text-[10px] text-ok">● <strong className="text-[11px] font-bold">{runtime.peers.length}</strong> {runtime.peers.length === 1 ? "client" : "clients"}</span>}
+        {(endpoint.kind === "tcp-server" || endpoint.kind === "websocket-server") && runtime.status === "connected" && <span className="relative isolate shrink-0 rounded-md before:absolute before:inset-0 before:-z-10 before:rounded-[inherit] before:bg-ok before:opacity-14 px-1.5 py-1 text-[10px] text-ok">● <strong className="text-[11px] font-bold">{runtime.peers.length}</strong> {runtime.peers.length === 1 ? "client" : "clients"}</span>}
         <SideToggle profileName={profileName} side={side} connection={name} enabled={enabled} pending={pending} />
       </header>
       <div className="flex min-w-0 flex-1 flex-col gap-2.5">

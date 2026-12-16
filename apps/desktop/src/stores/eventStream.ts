@@ -9,10 +9,18 @@ type BatchListener = (events: RiftEvent[], lagged: number) => void;
 const eventListeners = new Set<EventListener>();
 const batchListeners = new Set<BatchListener>();
 
+const acknowledge = () => {
+  invoke("acknowledge_events").catch(() => undefined);
+};
+
 const receive = (buffer: ArrayBuffer) => {
-  const { events, lagged } = decodeEventBatch(buffer);
-  events.forEach((event) => eventListeners.forEach((listener) => listener(event)));
-  batchListeners.forEach((listener) => listener(events, lagged));
+  try {
+    const { events, lagged } = decodeEventBatch(buffer);
+    events.forEach((event) => eventListeners.forEach((listener) => listener(event)));
+    batchListeners.forEach((listener) => listener(events, lagged));
+  } finally {
+    queueMicrotask(acknowledge);
+  }
 };
 
 const connect = () => invoke("subscribe_events", { channel: new Channel<ArrayBuffer>(receive) });

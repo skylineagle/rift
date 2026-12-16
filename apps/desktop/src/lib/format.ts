@@ -17,7 +17,9 @@ export const formatTime = (timestamp: number) => {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`;
 };
 
-const hexByte = (byte: number) => byte.toString(16).toUpperCase().padStart(2, "0");
+const HEX_BYTES = Array.from({ length: 256 }, (_, byte) => byte.toString(16).toUpperCase().padStart(2, "0"));
+
+const hexByte = (byte: number) => HEX_BYTES[byte];
 
 export type Bytes = Uint8Array | number[];
 

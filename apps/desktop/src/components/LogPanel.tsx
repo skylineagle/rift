@@ -7,7 +7,7 @@ import type { PayloadView } from "@/components/PayloadText";
 import { useStore } from "@/hooks/useStore";
 import { formatInteger } from "@/lib/format";
 import { exportRows } from "@/lib/logExport";
-import { matchesFilter, type LogFilter } from "@/lib/logRows";
+import { createRowMatcher, type LogFilter } from "@/lib/logRows";
 import { clearRows, logStore, selectRows } from "@/stores/logStore";
 
 export type LogPanelProps = { profileName: string };
@@ -24,10 +24,8 @@ export const LogPanel: FC<LogPanelProps> = ({ profileName }) => {
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [following, setFollowing] = useState(true);
 
-  const matching = useMemo(
-    () => rows.filter((row) => matchesFilter(row, filter)),
-    [rows, filter],
-  );
+  const matches = useMemo(() => createRowMatcher(filter), [filter]);
+  const matching = useMemo(() => rows.filter(matches), [rows, matches]);
   const visible = useMemo(
     () =>
       pausedAtId === null ? matching : matching.filter((row) => row.id <= pausedAtId),

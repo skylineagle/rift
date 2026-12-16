@@ -32,6 +32,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::subscribe_events,
+            commands::acknowledge_events,
             commands::list_profiles,
             commands::prepare_config_import,
             commands::import_config,
