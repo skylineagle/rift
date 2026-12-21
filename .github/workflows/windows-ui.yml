@@ -38,6 +38,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Ensure WebView2 Runtime is installed
+        run: |
+          $runtime = "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application"
+          if (!(Test-Path "$runtime\*\msedgewebview2.exe")) {
+            $setup = Join-Path $env:RUNNER_TEMP 'WebView2Setup.exe'
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $setup
+            if ((Get-AuthenticodeSignature $setup).Status -ne 'Valid') { throw 'Invalid WebView2 installer signature' }
+            Start-Process $setup -ArgumentList '/silent', '/install' -Wait
+          }
+          Get-ChildItem "$runtime\*\msedgewebview2.exe" | Select-Object FullName
+
       - name: Install released Rift
         if: env.RIFT_SOURCE == 'release'
         env:
@@ -92,6 +103,12 @@ jobs:
           RIFT_E2E_SOURCE: ${{ env.RIFT_SOURCE }}
           RIFT_E2E_ARTIFACTS: ${{ github.workspace }}\apps\desktop\e2e-windows\artifacts
         run: npm test
+
+      - name: Diagnose startup
+        if: failure()
+        run: |
+          Get-Process *rift*, *webview* | Select-Object Name, MainWindowTitle, Path
+          Get-WinEvent -FilterHashtable @{LogName='Application'; Level=2} -MaxEvents 5 | Format-List Message
 
       - name: Upload evidence
         if: always()

@@ -31,7 +31,7 @@ export class RiftApp {
     const configPath = join(this.workDirectory, "rift.toml");
     writeFileSync(configPath, profileConfig());
     this.child = spawn(environment.executablePath, [], {
-      stdio: "ignore",
+      stdio: "inherit",
       env: {
         ...process.env,
         RIFT_CONFIG: configPath,
@@ -57,9 +57,10 @@ export class RiftApp {
     const deadline = Date.now() + CONNECT_TIMEOUT_MS;
     for (;;) {
       try {
+        if (this.child?.exitCode != null) throw new Error(`Rift exited with ${this.child.exitCode}`);
         return await chromium.connectOverCDP(`http://127.0.0.1:${environment.debugPort}`);
       } catch (error) {
-        if (Date.now() > deadline) throw error;
+        if (this.child?.exitCode != null || Date.now() > deadline) throw error;
         await pause(RETRY_DELAY_MS);
       }
     }
