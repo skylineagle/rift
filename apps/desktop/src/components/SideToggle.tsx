@@ -32,6 +32,6 @@ export const SideToggle: FC<SideToggleProps> = ({ profileName, side, connection,
     )}
     onClick={() => setConnectionEnabled(profileName, connection, !enabled)}
   >
-    {enabled ? <Pause /> : <Play />}
+    {enabled ? <Pause className="size-3.5 fill-current" /> : <Play className="size-3.5 fill-current" />}
   </TooltipButton>
 );

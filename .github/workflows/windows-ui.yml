@@ -1,0 +1,67 @@
+name: Windows UI
+
+on:
+  push:
+    branches: [fix/windows-webview]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-ui-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: bun install --frozen-lockfile
+        working-directory: apps/desktop
+      - run: bun run tauri build --no-bundle
+        working-directory: apps/desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-executable
+          path: target/release/rift-desktop.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  tube:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        motion: [normal, reduced]
+    defaults:
+      run:
+        working-directory: apps/desktop/e2e-windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-executable
+          path: target/release
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+        env:
+          RIFT_EXE: ${{ github.workspace }}\target\release\rift-desktop.exe
+          RIFT_MOTION: ${{ matrix.motion }}
+          RIFT_E2E_VERSION: ${{ github.sha }}
+          RIFT_E2E_SOURCE: build
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-ui-evidence-${{ matrix.motion }}
+          path: apps/desktop/e2e-windows/artifacts

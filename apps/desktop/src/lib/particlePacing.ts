@@ -34,3 +34,6 @@ export const createSpawnClock = () => {
 
 export const randomBetween = (minimum: number, maximum: number) =>
   minimum + Math.random() * (maximum - minimum);
+
+export const trafficMotionPreference = () =>
+  matchMedia(navigator.userAgent.includes("Windows NT") ? "not all" : "(prefers-reduced-motion: reduce)");
