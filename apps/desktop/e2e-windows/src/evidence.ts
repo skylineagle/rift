@@ -1,9 +1,9 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import type { Page } from "playwright-core";
-
+import { captureScreen, formatUiTree } from "./desktop.ts";
 import { environment } from "./environment.ts";
+import type { RiftApp } from "./riftApp.ts";
 
 type StepRecord = { name: string; passed: boolean; error?: string; details?: unknown };
 
@@ -23,10 +23,21 @@ export const recordFact = (key: string, value: unknown) => {
 export const writeDiagnostics = () =>
   writeFileSync(join(environment.artifactsDirectory, "diagnostics.json"), JSON.stringify({ ...facts, steps }, null, 2));
 
-export const captureScreenshot = (page: Page, name: string) =>
-  page.screenshot({ path: join(environment.artifactsDirectory, `${name}.png`) }).catch(() => undefined);
+export const captureEvidence = (app: RiftApp, name: string) => {
+  const base = join(environment.artifactsDirectory, name);
+  try {
+    captureScreen(`${base}.png`);
+  } catch (error) {
+    recordFact(`${name}-screenshot-error`, String(error));
+  }
+  try {
+    writeFileSync(`${base}.uia.txt`, formatUiTree(app.readTree()));
+  } catch (error) {
+    recordFact(`${name}-uia-error`, String(error));
+  }
+};
 
-export const runStep = async (page: Page, name: string, body: () => Promise<unknown>) => {
+export const runStep = async (app: RiftApp, name: string, body: () => Promise<unknown>) => {
   const record: StepRecord = { name, passed: false };
   steps.push(record);
   try {
@@ -36,7 +47,7 @@ export const runStep = async (page: Page, name: string, body: () => Promise<unkn
     record.error = error instanceof Error ? error.message : String(error);
     throw error;
   } finally {
-    await captureScreenshot(page, `${String(steps.length).padStart(2, "0")}-${name}`);
+    captureEvidence(app, `${String(steps.length).padStart(2, "0")}-${name}`);
     writeDiagnostics();
   }
 };

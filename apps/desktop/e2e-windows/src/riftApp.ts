@@ -3,16 +3,18 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { chromium, type Browser, type Page } from "playwright-core";
-
+import { clickScreenPoint, readUiTree, type Region, type UiElement } from "./desktop.ts";
 import { environment } from "./environment.ts";
 
 export const PROFILE_NAME = "ui-test";
 export const SOURCE_CONNECTION = "source";
 export const SINK_CONNECTION = "sink";
 
-const CONNECT_TIMEOUT_MS = 30_000;
-const RETRY_DELAY_MS = 500;
+const STARTUP_TIMEOUT_MS = 60_000;
+const BUTTON_TIMEOUT_MS = 15_000;
+const POLL_DELAY_MS = 500;
+const TUBE_HALF_HEIGHT = 24;
+const MIN_TUBE_WIDTH = 60;
 
 const profileConfig = () => `[[profile]]
 name = "${PROFILE_NAME}"
@@ -22,12 +24,13 @@ b = { name = "${SINK_CONNECTION}", kind = "tcp-server", bind = "127.0.0.1:${envi
 
 const pause = (milliseconds: number) => new Promise((done) => setTimeout(done, milliseconds));
 
+const isButton = (element: UiElement) => element.controlType === "ControlType.Button";
+
 export class RiftApp {
   private child: ChildProcess | null = null;
-  private browser: Browser | null = null;
   private readonly workDirectory = mkdtempSync(join(tmpdir(), "rift-e2e-"));
 
-  async launch(): Promise<Page> {
+  async launch() {
     const configPath = join(this.workDirectory, "rift.toml");
     writeFileSync(configPath, profileConfig());
     this.child = spawn(environment.executablePath, [], {
@@ -36,54 +39,68 @@ export class RiftApp {
         ...process.env,
         RIFT_CONFIG: configPath,
         WEBVIEW2_USER_DATA_FOLDER: join(this.workDirectory, "webview"),
-        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${environment.debugPort}`,
       },
     });
-    const diagnostics = setTimeout(() => {
-      spawnSync("pwsh", ["-NoProfile", "-Command", `
-        Get-Process *rift*, *webview* | Format-Table Name, MainWindowTitle, Path
-        Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Select-Object -First 1 -ExpandProperty CommandLine
-        Add-Type -AssemblyName System.Windows.Forms
-        $bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-        $image = [Drawing.Bitmap]::new($bounds.Width, $bounds.Height)
-        [Drawing.Graphics]::FromImage($image).CopyFromScreen(0,0,0,0,$image.Size)
-        $image.Save((Join-Path $env:RIFT_E2E_ARTIFACTS 'startup.png'))
-      `], { stdio: "inherit" });
-    }, 12000);
-    this.browser = await this.connectWhenReady().finally(() => clearTimeout(diagnostics));
-    return this.waitForPage(this.browser);
+    await this.waitForButton(`Play ${SOURCE_CONNECTION}`, STARTUP_TIMEOUT_MS);
   }
 
-  get version() {
-    return this.browser?.version() ?? "not connected";
+  get processId() {
+    const pid = this.child?.pid;
+    if (!pid) throw new Error("Rift is not running");
+    return pid;
   }
 
-  async close() {
-    await this.browser?.close().catch(() => undefined);
+  readTree() {
+    return readUiTree(this.processId);
+  }
+
+  async clickButton(name: string) {
+    const button = await this.waitForButton(name);
+    clickScreenPoint(button.x + button.width / 2, button.y + button.height / 2);
+  }
+
+  async waitForButton(name: string, timeoutMs = BUTTON_TIMEOUT_MS) {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      if (this.child?.exitCode != null) throw new Error(`Rift exited with ${this.child.exitCode}`);
+      const button = await this.findButton(name);
+      if (button) return button;
+      if (Date.now() > deadline) throw new Error(`Button "${name}" never appeared`);
+      await pause(POLL_DELAY_MS);
+    }
+  }
+
+  async tubeRegion(): Promise<Region> {
+    const source = await this.waitForConnectionButton(SOURCE_CONNECTION);
+    const sink = await this.waitForConnectionButton(SINK_CONNECTION);
+    const [left, right] = source.x < sink.x ? [source, sink] : [sink, source];
+    const start = left.x + left.width;
+    const gap = right.x - start;
+    const centerY = (source.y + source.height / 2 + sink.y + sink.height / 2) / 2;
+    return {
+      x: gap >= MIN_TUBE_WIDTH ? start : left.x,
+      y: Math.round(centerY - TUBE_HALF_HEIGHT),
+      width: gap >= MIN_TUBE_WIDTH ? gap : right.x + right.width - left.x,
+      height: TUBE_HALF_HEIGHT * 2,
+    };
+  }
+
+  close() {
     const pid = this.child?.pid;
     if (pid) spawnSync("taskkill", ["/pid", String(pid), "/t", "/f"], { stdio: "ignore" });
   }
 
-  private async connectWhenReady(): Promise<Browser> {
-    const deadline = Date.now() + CONNECT_TIMEOUT_MS;
-    for (;;) {
-      try {
-        if (this.child?.exitCode != null) throw new Error(`Rift exited with ${this.child.exitCode}`);
-        return await chromium.connectOverCDP(`http://127.0.0.1:${environment.debugPort}`);
-      } catch (error) {
-        if (this.child?.exitCode != null || Date.now() > deadline) throw error;
-        await pause(RETRY_DELAY_MS);
-      }
-    }
+  private async findButton(name: string) {
+    return this.readTree().find((element) => isButton(element) && element.name === name && element.width > 0);
   }
 
-  private async waitForPage(browser: Browser): Promise<Page> {
-    const deadline = Date.now() + CONNECT_TIMEOUT_MS;
+  private async waitForConnectionButton(connection: string) {
+    const deadline = Date.now() + BUTTON_TIMEOUT_MS;
     for (;;) {
-      const page = browser.contexts().flatMap((context) => context.pages()).find((candidate) => candidate.url().startsWith("http"));
-      if (page) return page;
-      if (Date.now() > deadline) throw new Error("Rift window never exposed a page over CDP");
-      await pause(RETRY_DELAY_MS);
+      const button = (await this.findButton(`Pause ${connection}`)) ?? (await this.findButton(`Play ${connection}`));
+      if (button) return button;
+      if (Date.now() > deadline) throw new Error(`No toggle button for ${connection}`);
+      await pause(POLL_DELAY_MS);
     }
   }
 }

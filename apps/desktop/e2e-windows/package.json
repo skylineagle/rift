@@ -7,9 +7,6 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test --test-concurrency=1 --test-timeout=240000 tests/*.test.ts"
   },
-  "dependencies": {
-    "playwright-core": "1.60.0"
-  },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "typescript": "^5.9.0"
