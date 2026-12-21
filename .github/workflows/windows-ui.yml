@@ -1,0 +1,102 @@
+name: Windows UI
+
+on:
+  push:
+    branches: [fix/windows-webview]
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Which Rift build to test
+        type: choice
+        options: [release, build]
+        default: release
+      release_tag:
+        description: Release tag installed when source is release
+        default: v0.3.1
+      build_profile:
+        description: Cargo profile when source is build
+        type: choice
+        options: [release, debug]
+        default: release
+
+concurrency:
+  group: windows-ui-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RIFT_SOURCE: ${{ inputs.source || 'release' }}
+  RIFT_RELEASE_TAG: ${{ inputs.release_tag || 'v0.3.1' }}
+  RIFT_BUILD_PROFILE: ${{ inputs.build_profile || 'release' }}
+
+jobs:
+  tube:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install released Rift
+        if: env.RIFT_SOURCE == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $download = Join-Path $env:RUNNER_TEMP 'rift-download'
+          $install = Join-Path $env:RUNNER_TEMP 'rift-install'
+          gh release download $env:RIFT_RELEASE_TAG --repo $env:GITHUB_REPOSITORY --pattern '*_x64-setup.exe' --dir $download
+          $installer = Get-ChildItem $download -Filter '*_x64-setup.exe' | Select-Object -First 1
+          Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$install" -Wait
+          $exe = Get-ChildItem $install -Filter '*.exe' | Where-Object { $_.Name -notmatch '^(uninstall|rift)\.exe$' } | Select-Object -First 1
+          "RIFT_EXE=$($exe.FullName)" >> $env:GITHUB_ENV
+          "RIFT_E2E_VERSION=$env:RIFT_RELEASE_TAG" >> $env:GITHUB_ENV
+
+      - uses: oven-sh/setup-bun@v2
+        if: env.RIFT_SOURCE == 'build'
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: env.RIFT_SOURCE == 'build'
+
+      - uses: Swatinem/rust-cache@v2
+        if: env.RIFT_SOURCE == 'build'
+        with:
+          key: windows-ui-${{ env.RIFT_BUILD_PROFILE }}
+
+      - name: Build Rift from source with production assets
+        if: env.RIFT_SOURCE == 'build'
+        working-directory: apps/desktop
+        run: |
+          bun install --frozen-lockfile
+          $buildArguments = @('--no-bundle')
+          if ($env:RIFT_BUILD_PROFILE -eq 'debug') { $buildArguments += '--debug' }
+          bun run tauri build @buildArguments
+          "RIFT_EXE=$env:GITHUB_WORKSPACE\target\$env:RIFT_BUILD_PROFILE\rift-desktop.exe" >> $env:GITHUB_ENV
+          "RIFT_E2E_VERSION=$env:GITHUB_SHA-$env:RIFT_BUILD_PROFILE" >> $env:GITHUB_ENV
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install test dependencies
+        working-directory: apps/desktop/e2e-windows
+        run: npm install --no-audit --no-fund
+
+      - name: Typecheck tests
+        working-directory: apps/desktop/e2e-windows
+        run: npm run typecheck
+
+      - name: Run tube regression tests
+        working-directory: apps/desktop/e2e-windows
+        env:
+          RIFT_E2E_SOURCE: ${{ env.RIFT_SOURCE }}
+          RIFT_E2E_ARTIFACTS: ${{ github.workspace }}\apps\desktop\e2e-windows\artifacts
+        run: npm test
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-ui-evidence-${{ env.RIFT_SOURCE }}
+          path: apps/desktop/e2e-windows/artifacts
+          if-no-files-found: warn
