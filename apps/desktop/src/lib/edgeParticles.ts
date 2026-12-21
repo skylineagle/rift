@@ -1,3 +1,4 @@
+import { trafficMotionPreference } from "@/lib/particlePacing";
 import {
   createSpawnClock,
   isFlowing,
@@ -42,7 +43,7 @@ export const attachEdgeParticles = (
   side: SideName,
   connection: string,
 ) => {
-  const motion = matchMedia("(prefers-reduced-motion: reduce)");
+  const motion = trafficMotionPreference();
   let particles: EdgeParticle[] = [];
   let frameHandle = 0;
   const clocks = { forward: createSpawnClock(), backward: createSpawnClock() };

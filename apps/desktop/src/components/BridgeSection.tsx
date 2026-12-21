@@ -5,11 +5,12 @@ import {
   ReactFlow,
   ReactFlowProvider,
   useInternalNodes,
+  useReactFlow,
   type EdgeTypes,
   type NodeTypes,
   type Viewport,
 } from "@xyflow/react";
-import { useMemo, type FC } from "react";
+import { useCallback, useMemo, type FC } from "react";
 
 import { AddConnectionNode } from "@/components/AddConnectionNode";
 import { ConnectionNode } from "@/components/ConnectionNode";
@@ -67,6 +68,15 @@ const BridgeCanvas: FC<BridgeSectionProps> = ({ profile }) => {
     .filter((node) => node.measured.width && node.measured.height)
     .map((node) => `${node.id}=${Math.round(node.measured.width ?? 0)}x${Math.round(node.measured.height ?? 0)}`)
     .join(",");
+  const { fitView } = useReactFlow();
+  const allMeasured = measuredNodes.length === ids.length && measuredNodes.every((node) => node.measured.width && node.measured.height);
+  const fitWhenSettled = useCallback(() => {
+    if (!allMeasured || readCamera(profile.name)) return;
+    const frame = requestAnimationFrame(() => {
+      if (!readCamera(profile.name)) void fitView(FIT_VIEW_OPTIONS);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [allMeasured, measurementsKey, fitView, profile.name]);
   const modeA = useConnectionMode(profile.name, "A");
   const modeB = useConnectionMode(profile.name, "B");
   const graph = useMemo(
@@ -74,13 +84,12 @@ const BridgeCanvas: FC<BridgeSectionProps> = ({ profile }) => {
     [profile, measurementsKey, modeA, modeB],
   );
   return (
-    <div className="size-full">
+    <div ref={fitWhenSettled} className="size-full">
       <ReactFlow
         nodes={graph.nodes}
         edges={graph.edges}
         nodeTypes={NODE_TYPES}
         edgeTypes={EDGE_TYPES}
-        fitView={!savedCamera}
         defaultViewport={savedCamera}
         onMoveEnd={(_event, camera: Viewport) => saveCamera(profile.name, camera)}
         fitViewOptions={FIT_VIEW_OPTIONS}

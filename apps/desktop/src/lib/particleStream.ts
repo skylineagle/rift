@@ -1,3 +1,4 @@
+import { trafficMotionPreference } from "@/lib/particlePacing";
 import {
   createSpawnClock,
   isFlowing,
@@ -36,7 +37,7 @@ export const attachParticleStream = (
 ) => {
   const context = canvas.getContext("2d");
   if (!context) return () => undefined;
-  const motion = matchMedia("(prefers-reduced-motion: reduce)");
+  const motion = trafficMotionPreference();
 
   let width = 0;
   let height = 0;
