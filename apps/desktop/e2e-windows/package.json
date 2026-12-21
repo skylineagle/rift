@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --test --test-concurrency=1 --test-timeout=240000 tests/*.test.ts"
+    "test": "node --test --test-concurrency=1 --test-timeout=240000 tests/*.check.ts"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

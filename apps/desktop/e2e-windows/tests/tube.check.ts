@@ -39,8 +39,8 @@ const measureTube = async () => {
 
 const assertFlow = (motion: Awaited<ReturnType<typeof measureTube>>) => {
   assert.ok(motion.range >= 35, `No visible particles: ${motion.range}`);
-  if (reduced) assert.ok(motion.framesChanged <= 5, `Unexpected motion: ${motion.framesChanged}`);
-  else assert.ok(motion.averageChanged > MIN_CHANGED_PIXELS_WHEN_MOVING, `average changed pixels ${motion.averageChanged}`);
+  assert.ok(motion.framesChanged >= 20, `Only ${motion.framesChanged} frame changes`);
+  assert.ok(motion.averageChanged > MIN_CHANGED_PIXELS_WHEN_MOVING, `average changed pixels ${motion.averageChanged}`);
 };
 
 before(async () => {
@@ -52,6 +52,7 @@ before(async () => {
     await app.launch();
     tubeRegion = app.tubeRegion();
     recordFact("tubeRegion", tubeRegion);
+    assert.ok(tubeRegion.width >= 100, `Graph rendered too small: ${tubeRegion.width}px tube interior`);
   } catch (error) {
     captureEvidence(app, "startup-failure");
     writeDiagnostics();
