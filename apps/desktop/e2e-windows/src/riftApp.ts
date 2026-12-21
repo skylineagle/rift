@@ -11,7 +11,7 @@ export const PROFILE_NAME = "ui-test";
 export const SOURCE_CONNECTION = "source";
 export const SINK_CONNECTION = "sink";
 
-const CONNECT_TIMEOUT_MS = 90_000;
+const CONNECT_TIMEOUT_MS = 30_000;
 const RETRY_DELAY_MS = 500;
 
 const profileConfig = () => `[[profile]]
@@ -36,10 +36,21 @@ export class RiftApp {
         ...process.env,
         RIFT_CONFIG: configPath,
         WEBVIEW2_USER_DATA_FOLDER: join(this.workDirectory, "webview"),
-        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${environment.debugPort} --remote-debugging-address=127.0.0.1 --remote-allow-origins=*`,
+        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${environment.debugPort}`,
       },
     });
-    this.browser = await this.connectWhenReady();
+    const diagnostics = setTimeout(() => {
+      spawnSync("pwsh", ["-NoProfile", "-Command", `
+        Get-Process *rift*, *webview* | Format-Table Name, MainWindowTitle, Path
+        Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Select-Object -First 1 -ExpandProperty CommandLine
+        Add-Type -AssemblyName System.Windows.Forms
+        $bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+        $image = [Drawing.Bitmap]::new($bounds.Width, $bounds.Height)
+        [Drawing.Graphics]::FromImage($image).CopyFromScreen(0,0,0,0,$image.Size)
+        $image.Save((Join-Path $env:RIFT_E2E_ARTIFACTS 'startup.png'))
+      `], { stdio: "inherit" });
+    }, 12000);
+    this.browser = await this.connectWhenReady().finally(() => clearTimeout(diagnostics));
     return this.waitForPage(this.browser);
   }
 
