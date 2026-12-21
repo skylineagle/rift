@@ -90,7 +90,7 @@ One version covers everything, set in the root `Cargo.toml`:
 
 ```toml
 [workspace.package]
-version = "0.3.1"
+version = "0.3.2"
 ```
 
 `rift-core`, `rift-cli` and `rift-desktop` all use `version.workspace = true`. Tauri takes the app version from the desktop crate, because `tauri.conf.json` has no `version` key.
@@ -114,7 +114,7 @@ To bump a version, change these together:
 Bump the version, commit, then tag and push:
 
 ```sh
-git tag v0.3.1 && git push origin v0.3.1
+git tag v0.3.2 && git push origin v0.3.2
 ```
 
 </Step>
