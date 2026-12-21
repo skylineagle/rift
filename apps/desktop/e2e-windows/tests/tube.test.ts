@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 
-import { enableClientAnimations, iconRange, measureChangedPixels, type Region } from "../src/desktop.ts";
+import { setClientAnimations, brightnessRange, measureChangedPixels, type Region } from "../src/desktop.ts";
 import { captureEvidence, recordFact, runStep, writeDiagnostics } from "../src/evidence.ts";
 import { Worker } from "node:worker_threads";
 import type { Totals } from "../src/loopback.ts";
 import { RiftApp, SINK_CONNECTION, SOURCE_CONNECTION } from "../src/riftApp.ts";
 
+const reduced = process.env.RIFT_MOTION === "reduced";
 const FRAME_COUNT = 30;
 const FRAME_INTERVAL_MS = 50;
 const FLOW_SETTLE_MS = 3_500;
@@ -31,13 +32,22 @@ const sum = (values: number[]) => values.reduce((total, value) => total + value,
 const measureTube = async () => {
   await settle(FLOW_SETTLE_MS);
   tubeRegion = app.tubeRegion();
+  const range = brightnessRange(tubeRegion);
   const changes = measureChangedPixels(tubeRegion, FRAME_COUNT, FRAME_INTERVAL_MS);
-  return { framesChanged: changes.filter((count) => count > 0).length, averageChanged: sum(changes) / changes.length };
+  return { range, framesChanged: changes.filter((count) => count > 0).length, averageChanged: sum(changes) / changes.length };
+};
+
+const assertFlow = (motion: Awaited<ReturnType<typeof measureTube>>) => {
+  assert.ok(motion.range >= 35, `No visible particles: ${motion.range}`);
+  if (reduced) assert.ok(motion.framesChanged <= 5, `Unexpected motion: ${motion.framesChanged}`);
+  else assert.ok(motion.averageChanged > MIN_CHANGED_PIXELS_WHEN_MOVING, `average changed pixels ${motion.averageChanged}`);
 };
 
 before(async () => {
   recordFact("startedAt", new Date().toISOString());
-  recordFact("clientAnimations", enableClientAnimations());
+  const animations = setClientAnimations();
+  recordFact("clientAnimations", animations);
+  assert.equal(animations.after, !reduced);
   try {
     await app.launch();
     tubeRegion = app.tubeRegion();
@@ -68,16 +78,16 @@ describe("rift tube on windows webview2", () => {
       const moved = await measureTraffic();
       assert.ok(moved.atB > MIN_BYTES_WHEN_FLOWING, `A to B bytes ${moved.atB}`);
       assert.ok(moved.atA > MIN_BYTES_WHEN_FLOWING / 2, `B to A bytes ${moved.atA}`);
-      const pauseRange = iconRange(await app.waitForButton("Pause source"));
+      const pauseRange = brightnessRange(await app.waitForButton("Pause source"));
       assert.ok(pauseRange >= 35, `Pause icon range ${pauseRange}`);
       return { moved, pauseRange };
     });
   });
 
-  test("tube pixels change on screen while traffic flows", async () => {
+  test("tube displays traffic according to the Windows motion preference", async () => {
     await runStep(app, "tube-moving", async () => {
       const motion = await measureTube();
-      assert.ok(motion.averageChanged > MIN_CHANGED_PIXELS_WHEN_MOVING, `average changed pixels ${motion.averageChanged}`);
+      assertFlow(motion);
       return motion;
     });
   });
@@ -88,7 +98,7 @@ describe("rift tube on windows webview2", () => {
       await app.waitForButton(`Play ${SOURCE_CONNECTION}`);
       await settle(FLOW_SETTLE_MS);
       const moved = await measureTraffic();
-      const playRange = iconRange(await app.waitForButton("Play source"));
+      const playRange = brightnessRange(await app.waitForButton("Play source"));
       assert.ok(playRange >= 35, `Play icon range ${playRange}`);
       assert.equal(moved.atB, 0, `bytes still reaching B: ${moved.atB}`);
       const motion = await measureTube();
@@ -97,7 +107,7 @@ describe("rift tube on windows webview2", () => {
     });
   });
 
-  test("play source resumes forwarding and the moving tube", async () => {
+  test("play source resumes forwarding and the traffic display", async () => {
     await runStep(app, "resumed", async () => {
       await app.clickButton(`Play ${SOURCE_CONNECTION}`);
       await app.waitForButton(`Pause ${SOURCE_CONNECTION}`);
@@ -105,7 +115,7 @@ describe("rift tube on windows webview2", () => {
       const moved = await measureTraffic();
       assert.ok(moved.atB > MIN_BYTES_WHEN_FLOWING, `A to B bytes after resume ${moved.atB}`);
       const motion = await measureTube();
-      assert.ok(motion.averageChanged > MIN_CHANGED_PIXELS_WHEN_MOVING, `average changed pixels ${motion.averageChanged}`);
+      assertFlow(motion);
       return { moved, motion };
     });
   });

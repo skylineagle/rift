@@ -31,6 +31,12 @@ env:
 jobs:
   tube:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        motion: [normal, reduced]
+    env:
+      RIFT_MOTION: ${{ matrix.motion }}
     timeout-minutes: 45
     defaults:
       run:
@@ -114,6 +120,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: windows-ui-evidence-${{ env.RIFT_SOURCE }}
+          name: windows-ui-evidence-${{ env.RIFT_SOURCE }}-${{ matrix.motion }}
           path: apps/desktop/e2e-windows/artifacts
           if-no-files-found: warn

@@ -32,8 +32,8 @@ const runDesktopScript = <Result>(action: string, scriptArguments: ScriptArgumen
   return JSON.parse(result.stdout) as Result;
 };
 
-export const enableClientAnimations = () =>
-  runDesktopScript<{ before: boolean; after: boolean }>("enable-animations");
+export const setClientAnimations = () =>
+  runDesktopScript<{ before: boolean; after: boolean }>("set-animations");
 
 export const readUiTree = (processId: number) => runDesktopScript<UiElement[]>("tree", { ProcessId: processId });
 
@@ -62,5 +62,5 @@ export const formatUiTree = (elements: UiElement[]) =>
     )
     .join("\n");
 
-export const iconRange = ({ x, y, width, height }: Region) =>
+export const brightnessRange = ({ x, y, width, height }: Region) =>
   runDesktopScript<number>("contrast", { X: x, Y: y, Width: width, Height: height });

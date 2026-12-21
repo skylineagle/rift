@@ -42,9 +42,9 @@ public static class Desktop
         return value != 0;
     }
 
-    public static void EnableClientAnimations()
+    public static void SetAnimations(bool enabled)
     {
-        WriteFlag(SetClientAreaAnimation, 0, new IntPtr(1), UpdateAndBroadcast);
+        WriteFlag(SetClientAreaAnimation, 0, new IntPtr(enabled ? 1 : 0), UpdateAndBroadcast);
     }
 
     public static void Click(int x, int y)
@@ -136,9 +136,9 @@ function Get-Rows($element, $depth) {
 }
 
 switch ($Action) {
-  'enable-animations' {
+  'set-animations' {
     $before = [Desktop]::ClientAnimations()
-    [Desktop]::EnableClientAnimations()
+    [Desktop]::SetAnimations($env:RIFT_MOTION -ne 'reduced')
     Write-Json @{ before = $before; after = [Desktop]::ClientAnimations() }
   }
   'tree' { Write-Json @(Get-Rows (Get-AppWindow) 0) }
