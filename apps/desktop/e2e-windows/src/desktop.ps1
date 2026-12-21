@@ -130,7 +130,7 @@ function Get-Rows($element, $depth) {
     enabled = $element.Current.IsEnabled
     offscreen = $element.Current.IsOffscreen
   }
-  if ($depth -ge 14) { return }
+  if ($depth -ge 36 -or $element.Current.Name -eq "Logs" -or $element.Current.Name -eq "Logger") { return }
   $walker = [Windows.Automation.TreeWalker]::ControlViewWalker
   for ($child = $walker.GetFirstChild($element); $child; $child = $walker.GetNextSibling($child)) { Get-Rows $child ($depth + 1) }
 }
