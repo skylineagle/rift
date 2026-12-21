@@ -13,8 +13,7 @@ export const SINK_CONNECTION = "sink";
 const STARTUP_TIMEOUT_MS = 60_000;
 const BUTTON_TIMEOUT_MS = 15_000;
 const POLL_DELAY_MS = 500;
-const TUBE_HALF_HEIGHT = 24;
-const MIN_TUBE_WIDTH = 60;
+
 
 const profileConfig = () => `[[profile]]
 name = "${PROFILE_NAME}"
@@ -70,18 +69,20 @@ export class RiftApp {
     }
   }
 
-  async tubeRegion(): Promise<Region> {
-    const source = await this.waitForConnectionButton(SOURCE_CONNECTION);
-    const sink = await this.waitForConnectionButton(SINK_CONNECTION);
-    const [left, right] = source.x < sink.x ? [source, sink] : [sink, source];
+  tubeRegion(): Region {
+    const tree = this.readTree();
+    const left = tree.find((element) => element.name === "Edge from A:0 to tube");
+    const right = tree.find((element) => element.name === "Edge from tube to B:0");
+    if (!left || !right) throw new Error("Tube connectors missing");
     const start = left.x + left.width;
-    const gap = right.x - start;
-    const centerY = (source.y + source.height / 2 + sink.y + sink.height / 2) / 2;
+    const span = right.x - start;
+    if (span < 50) throw new Error("Tube too small to sample");
+    const inset = Math.round(span * 0.1);
     return {
-      x: gap >= MIN_TUBE_WIDTH ? start : left.x,
-      y: Math.round(centerY - TUBE_HALF_HEIGHT),
-      width: gap >= MIN_TUBE_WIDTH ? gap : right.x + right.width - left.x,
-      height: TUBE_HALF_HEIGHT * 2,
+      x: start + inset,
+      y: Math.round(left.y + left.height / 2 - span * 0.05),
+      width: span - 2 * inset,
+      height: Math.round(span * 0.14),
     };
   }
 
@@ -94,13 +95,4 @@ export class RiftApp {
     return this.readTree().find((element) => isButton(element) && element.name === name && element.width > 0);
   }
 
-  private async waitForConnectionButton(connection: string) {
-    const deadline = Date.now() + BUTTON_TIMEOUT_MS;
-    for (;;) {
-      const button = (await this.findButton(`Pause ${connection}`)) ?? (await this.findButton(`Play ${connection}`));
-      if (button) return button;
-      if (Date.now() > deadline) throw new Error(`No toggle button for ${connection}`);
-      await pause(POLL_DELAY_MS);
-    }
-  }
 }

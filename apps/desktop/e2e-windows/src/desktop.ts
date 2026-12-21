@@ -61,3 +61,6 @@ export const formatUiTree = (elements: UiElement[]) =>
         `${"  ".repeat(element.depth)}${element.controlType} "${element.name}" id=${element.automationId} [${element.x},${element.y} ${element.width}x${element.height}]${element.enabled ? "" : " disabled"}${element.offscreen ? " offscreen" : ""}`,
     )
     .join("\n");
+
+export const iconRange = ({ x, y, width, height }: Region) =>
+  runDesktopScript<number>("contrast", { X: x, Y: y, Width: width, Height: height });

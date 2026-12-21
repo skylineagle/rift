@@ -56,7 +56,7 @@ public static class Desktop
         mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
     }
 
-    static Bitmap Capture(int x, int y, int width, int height)
+    public static Bitmap Capture(int x, int y, int width, int height)
     {
         Bitmap bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
         using (Graphics graphics = Graphics.FromImage(bitmap)) graphics.CopyFromScreen(x, y, 0, 0, bitmap.Size);
@@ -150,6 +150,17 @@ switch ($Action) {
     Write-Json @{ path = $Path }
   }
   'region' { [Desktop]::Save($Path, $X, $Y, $Width, $Height); Write-Json @{ path = $Path } }
+  'contrast' {
+    $image = [Desktop]::Capture($X, $Y, $Width, $Height)
+    $values = foreach ($i in 2..($Width-3)) {
+      foreach ($j in 2..($Height-3)) {
+        $pixel = $image.GetPixel($i, $j)
+        0.2126 * $pixel.R + 0.7152 * $pixel.G + 0.0722 * $pixel.B
+      }
+    }
+    $range = $values | Measure-Object -Minimum -Maximum
+    Write-Json ($range.Maximum - $range.Minimum)
+  }
   'changes' { Write-Json @([Desktop]::ChangedPixels($X, $Y, $Width, $Height, $Frames, $IntervalMs)) }
   default { throw "Unknown action $Action" }
 }
